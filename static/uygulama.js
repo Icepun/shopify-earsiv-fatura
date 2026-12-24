@@ -756,21 +756,38 @@ function belgeMasasi(animasyon) {
   }), animasyon);
 }
 
+/**
+ * Mailin HTML'ini doğrudan pencereye çizer. Ayrı bir çerçevede (iframe)
+ * çizilirken içerik bazen sekme değiştirilene kadar boş kalıyordu. Gölge kök,
+ * mail ile uygulamanın stillerini birbirinden ayırır.
+ */
+function mailMetniniCiz(html) {
+  const yer = $("#mail-metin"), govde = new DOMParser().parseFromString(html, "text/html").body;
+  let kok = yer.shadowRoot;
+  if (!kok) {
+    kok = yer.attachShadow({ mode: "open" });
+    // Bağlantılar uygulama penceresini başka sayfaya götürmesin. (Gölge kökte
+    // `onclick` özelliği yok, addEventListener şart.)
+    kok.addEventListener("click", (o) => { if (o.target.closest("a")) o.preventDefault(); });
+  }
+  kok.innerHTML = "<style>:host { all: initial; color-scheme: light; } div { min-height: 100%; }</style><div></div>";
+  const kap = kok.querySelector("div");
+  kap.style.cssText = govde.style.cssText;
+  kap.append(...govde.childNodes);
+  yer.scrollTop = 0;
+}
+
 /** Gidecek maili gösterir. `gonder` verilirse onay yerine geçer: basılırsa true döner. */
 async function mailiGoster(nolar, { gonder = "", konu = "", metin = "" } = {}) {
   const pencere = $("#mail"), cerceve = $("#mail-cerceve");
   let sira = 0, gorunum = "mail", veri = null;
   const ciz = () => {
     document.querySelectorAll("[data-mail-gorunum]").forEach((d) => d.setAttribute("aria-pressed", d.dataset.mailGorunum === gorunum));
-    if (gorunum === "mail") {
-      cerceve.setAttribute("sandbox", "");
-      cerceve.removeAttribute("src");
-      cerceve.srcdoc = veri.html;
-    } else {
-      cerceve.removeAttribute("sandbox");
-      cerceve.removeAttribute("srcdoc");
-      cerceve.src = "/?belge=" + encodeURIComponent(veri.belge_no);
-    }
+    const mail = gorunum === "mail";
+    $("#mail-metin").hidden = !mail;
+    cerceve.hidden = mail;
+    if (mail) mailMetniniCiz(veri.html);
+    else cerceve.src = "/?belge=" + encodeURIComponent(veri.belge_no);
   };
   const getir = async () => {
     veri = await cagir("/api/mail-onizleme", { belge_no: nolar[sira] || "", konu, metin });

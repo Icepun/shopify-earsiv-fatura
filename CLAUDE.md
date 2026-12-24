@@ -359,7 +359,9 @@ mail gider.
 - Konu ve metin Ayarlar'dan değişir (`eposta_konu`, `eposta_metin`; `{ad}`,
   `{siparis}`). Önizleme (`/api/mail-onizleme`) ile gönderim aynı
   `eposta.fatura_icerigi()`'ni kullanır; ekranda görülen neyse o gider. Logo
-  mailin içinde gömülü (`static/mail_logo.png`).
+  mailin içinde gömülü (`static/mail_logo.png`). Mail metni önizlemede
+  iframe'e değil gölge köke çizilir; iframe Berke'de sekme değişene kadar boş
+  kalıyordu (burada yeniden üretilemedi).
 - "Kesildi İşaretle"den sonra kutusu işaretliyse otomatik, Kesilenler'den tek
   tek. `belgeler.mail_zamani` doluysa yalnızca kullanıcı isterse yinelenir.
   Yalnızca `yuklendi` durumundaki belge gönderilir.
