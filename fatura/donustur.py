@@ -46,6 +46,15 @@ PLAKA_IL = {
     "81": "Düzce",
 }
 
+# Kargo firmaları: takip bağlantısında geçen ad -> (ünvan, VKN). Ünvan ve VKN,
+# Hepsiburada'nın kendi kestiği faturalardan alındı. Mağazanın gönderilerinde
+# firma adı "Other" geliyor, hangi firma olduğu yalnızca bağlantıdan belli.
+KARGO_FIRMALARI = (
+    (("hepsijet",), "D FAST DAĞITIM HİZMETLERİ VE LOJİSTİK A.Ş.", "2650701090"),
+    (("mngkargo", "mng kargo", "dhl"),
+     "MNG KARGO YURTİÇİ VE YURTDIŞI TAŞIMACILIK A.Ş.", "6080712084"),
+)
+
 _HARFLER = str.maketrans("çğıöşüÇĞİÖŞÜI", "cgiosucgiosui")
 
 
@@ -172,6 +181,17 @@ class Alici:
 
 
 @dataclass
+class InternetSatisi:
+    """İnternetten yapılan satışta faturaya yazılması zorunlu bilgiler."""
+    site: str = ""
+    odeme_tarihi: str = ""    # gg/aa/yyyy
+    odeme_tipi: str = ""
+    kargo_tarihi: str = ""    # gg/aa/yyyy; henüz kargolanmadıysa boş
+    kargo_unvan: str = ""
+    kargo_vkn: str = ""
+
+
+@dataclass
 class Fatura:
     siparis_id: str
     siparis_no: str
@@ -182,6 +202,7 @@ class Fatura:
     tahsil_edilen: Decimal    # Shopify'ın gerçekte tahsil ettiği tutar
     uyarilar: list[str] = field(default_factory=list)
     zaman: str = ""           # sipariş zamanı, YYYY-AA-GGTss:dd:ss (sıralama için)
+    internet: InternetSatisi = field(default_factory=InternetSatisi)
 
     @property
     def matrah(self) -> Decimal:
@@ -199,6 +220,30 @@ class Fatura:
     def sapma(self) -> Decimal:
         """Fatura toplamı ile tahsil edilen tutar arasındaki kuruş farkı."""
         return self.toplam - self.tahsil_edilen
+
+    @property
+    def eksikler(self) -> list[str]:
+        """Doldurulmadan fatura kesilemeyecek alıcı alanları.
+
+        İlçe aranmıyor: portal adresi yazıldığı gibi kabul ediyor,
+        müşterilerin yarısından fazlası da ilçeyi ayrıca yazmıyor.
+        """
+        a = self.alici
+        eksik = []
+        if not a.unvan.strip() and not (a.ad + a.soyad).strip():
+            eksik.append("ad soyad")
+        if not a.adres.strip():
+            eksik.append("adres")
+        if not a.sehir.strip():
+            eksik.append("şehir")
+        if a.unvan.strip():
+            # Şirkete nihai tüketici numarasıyla (11111111111) kesilemez.
+            if (not re.fullmatch(r"\d{10,11}", a.vkn_tckn.strip())
+                    or a.vkn_tckn.strip() == config.NIHAI_TUKETICI_TCKN):
+                eksik.append("vergi numarası")
+            if not a.vergi_dairesi.strip():
+                eksik.append("vergi dairesi")
+        return eksik
 
 
 def _alici_cikar(siparis: dict) -> tuple[Alici, list[str]]:
@@ -346,12 +391,66 @@ def _kalemleri_cikar(siparis: dict, kdv_orani: int) -> tuple[list[Kalem], list[s
     return kalemler, uyarilar
 
 
+def _odeme_tipi(gecit: str) -> str:
+    """Ödeme yöntemini e-Arşiv'in ödeme şekli adlarından birine çevirir."""
+    ad = duz(gecit)
+    if any(k in ad for k in ("havale", "eft", "bank transfer", "bank deposit")):
+        return "EFT/HAVALE"
+    if any(k in ad for k in ("kapida", "cash on delivery", "cod")):
+        return "KAPIDAODEME"
+    if any(k in ad for k in ("iyzico", "paytr", "kart", "card", "shopify_payments")):
+        return "KREDIKARTI/BANKAKARTI"
+    return "DIGER"
+
+
+def _internet_satisi(siparis: dict) -> tuple[InternetSatisi, list[str]]:
+    """Site, ödeme ve kargo bilgilerini çıkarır."""
+    uyarilar: list[str] = []
+    bilgi = InternetSatisi(site=config.SITE_ADRESI)
+
+    odeme = next(
+        (t for t in siparis.get("transactions") or []
+         if t.get("status") == "SUCCESS" and t.get("kind") in ("SALE", "CAPTURE")),
+        {},
+    )
+    an = yerel_zaman(odeme.get("processedAt") or siparis.get("createdAt"))
+    bilgi.odeme_tarihi = an.strftime("%d/%m/%Y") if an else ""
+    bilgi.odeme_tipi = _odeme_tipi(odeme.get("gateway") or "")
+
+    gonderi = next(
+        (g for g in siparis.get("fulfillments") or []
+         if g.get("status") not in ("CANCELLED", "ERROR", "FAILURE")),
+        None,
+    )
+    if gonderi is None:
+        uyarilar.append("Henüz kargolanmadı; faturada kargo bilgisi olmayacak.")
+        return bilgi, uyarilar
+
+    an = yerel_zaman(gonderi.get("createdAt"))
+    bilgi.kargo_tarihi = an.strftime("%d/%m/%Y") if an else ""
+    iz = " ".join(
+        f"{t.get('company') or ''} {t.get('url') or ''}"
+        for t in gonderi.get("trackingInfo") or []
+    ).lower()
+    for izler, unvan, vkn in KARGO_FIRMALARI:
+        if any(parca in iz for parca in izler):
+            bilgi.kargo_unvan, bilgi.kargo_vkn = unvan, vkn
+            break
+    else:
+        bilgi.kargo_unvan, bilgi.kargo_vkn = config.KARGO_UNVAN, config.KARGO_VKN
+        if not bilgi.kargo_unvan:
+            uyarilar.append("Kargo firması tanınmadı; faturaya yazılmayacak.")
+    return bilgi, uyarilar
+
+
 def siparisi_faturaya_cevir(siparis: dict, kdv_orani: int | None = None) -> Fatura:
     """Shopify sipariş sözlüğünü onaya hazır bir Fatura nesnesine çevirir."""
     kdv_orani = kdv_orani if kdv_orani is not None else config.KDV_ORANI
 
     alici, alici_uyari = _alici_cikar(siparis)
     kalemler, kalem_uyari = _kalemleri_cikar(siparis, kdv_orani)
+
+    internet, internet_uyari = _internet_satisi(siparis)
 
     olusturma = yerel_zaman(siparis.get("createdAt"))
 
@@ -363,8 +462,9 @@ def siparisi_faturaya_cevir(siparis: dict, kdv_orani: int | None = None) -> Fatu
         alici=alici,
         kalemler=kalemler,
         tahsil_edilen=para(siparis.get("currentTotalPriceSet")),
-        uyarilar=alici_uyari + kalem_uyari,
+        uyarilar=alici_uyari + kalem_uyari + internet_uyari,
         zaman=olusturma.strftime("%Y-%m-%dT%H:%M:%S") if olusturma else "",
+        internet=internet,
     )
 
     if fatura.sapma != SIFIR:

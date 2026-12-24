@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from xml.sax.saxutils import escape
 
-from .donustur import Fatura
+from .donustur import Fatura, InternetSatisi
 
 CBC = "cbc"
 CAC = "cac"
@@ -93,6 +93,30 @@ def tutar_yaziyla(tutar: Decimal) -> str:
     if kurus:
         metin += f" {_sayi_yaziyla(kurus)} Kuruş"
     return f"Yalnız #{metin}#"
+
+
+def internet_notlari(bilgi: InternetSatisi) -> list[str]:
+    """İnternet satışı bilgilerini fatura notuna çevirir.
+
+    Hepsiburada kendi kestiği faturalarda bu bilgileri tek bir `cbc:Note`
+    içinde, tam bu biçimde yazıyor (INT2026000000644'ten alındı). Boş
+    alanlar atlanır.
+    """
+    def tarih(t: str) -> str:
+        return t.replace("/", ".")
+
+    alanlar = [
+        ("İnternet Sitesi:", bilgi.site),
+        ("Ödeme Tarihi: ", tarih(bilgi.odeme_tarihi)),
+        ("Ödeme Tipi: ", bilgi.odeme_tipi),
+        ("Kargo Tarihi: ", tarih(bilgi.kargo_tarihi)),
+        ("Kargo Firması: ", bilgi.kargo_unvan),
+        ("Kargo Firması VKN: ", bilgi.kargo_vkn),
+    ]
+    satir = " | ".join(ad + deger for ad, deger in alanlar if deger)
+    if not satir:
+        return []
+    return ["Bu satış internet üzerinden yapılmıştır.", satir]
 
 
 # ─── XML yardımcıları ────────────────────────────────────────────────
@@ -192,6 +216,7 @@ def ubl_fatura(
         + _e(CBC, "IssueTime", belge_saati or fatura.saat or "00:00:00")
         + _e(CBC, "InvoiceTypeCode", "SATIS")
         + _e(CBC, "Note", tutar_yaziyla(fatura.toplam))
+        + "".join(_e(CBC, "Note", n) for n in internet_notlari(fatura.internet))
         + _e(CBC, "DocumentCurrencyCode", "TRY")
         + _e(CBC, "LineCountNumeric", str(len(fatura.kalemler)))
     )

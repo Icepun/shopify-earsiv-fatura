@@ -8,9 +8,13 @@ konuşuyor; yanıtları Türkçe ver.
 - Mağaza: **Magicland 3D** (`magicland-3d.myshopify.com`), Shopify Basic, TRY.
 - 3D baskı ürünleri satıyor, ayda ~100 sipariş, ortalama ~640 TL.
 - **Şahıs şirketi.** e-Fatura mükellefi *değil* → kestiği belge **e-Arşiv fatura**.
-- e-Ticaret için e-Fatura geçiş haddi **500.000 TL**; 2026 cirosu ~56.000 TL
-  olduğu için eşiğin çok altında. Eşiği aşarsa e-Arşiv Portal kapanır ve özel
-  entegratöre (Nilvera/Paraşüt vb.) geçmesi gerekir.
+- e-Ticaret için e-Fatura geçiş haddi **500.000 TL** (kendi sitesi ve
+  pazaryerleri birlikte). Güncel durumu kullanıcıya sor; kesin hüküm mali
+  müşavirin. Depo herkese açık: ciro, müşteri ve kimlik bilgisi yazma.
+- **Diğer kanallar bu uygulamada değil:** Trendyol ve Hepsiburada faturayı
+  kendisi kesiyor; N11, e-Faturam'ın kendi n11 bağlantısından kesiliyor.
+  e-Faturam'ın Shopify bağlantısı denendi, kullanılmıyor: kargoyu %0 KDV ile
+  ayrı satır yazıyor, buradan kesilmişleri "Faturalanmadı" gösteriyor.
 - Fatura kesme yöntemi: ücretsiz **GİB e-Arşiv Portal**, entegratör yok.
 
 ## Amaç
@@ -40,7 +44,10 @@ fatura/gunluk.py       uygulama.log: beklenmeyen hatalar ve yapılan işlemler
 fatura/tek_ornek.py    aynı anda tek kopya çalışsın (Windows kilidi)
 fatura/guncelleme.py   GitHub Releases: sürüm kontrolü, indirme, kendini değiştirme
 fatura/web.py          FastAPI panel sunucusu
-static/index.html      panel: liste → önizleme → XML (vanilla JS, tek dosya)
+static/index.html      arayüzün iskeleti
+static/uygulama.css    görünüm (açık/koyu tema, yazdırma)
+static/uygulama.js     arayüzün tamamı (vanilla JS)
+test_hesap.py          para hesabı, XML notları, sayaç (unittest, ağsız)
 fatura/gib.py          KULLANILMIYOR — eski GİB e-Arşiv Portal istemcisi
 fatura/payload.py      KULLANILMIYOR — eski GİB payload üreticisi
 ```
@@ -287,7 +294,55 @@ sözlük) `"Silinirken bir sorun oluştu."` dönüyor; taslak duruyor. Onaylanma
 taslak olmasına rağmen. Bu yüzden test ortamında bıraktığın taslaklar
 temizlenemeyebilir — mümkün olduğunca az taslak oluştur.
 
+## Arayüz ve belge içeriği (24.12.2026, 1.7.0)
+
+Aşağıdaki eski bölümlerde anlatılan üç adımlı panel kalktı (`/api/onizleme`,
+`/api/klasoru-ac`, "Faturalananları da göster"). Şimdi iki sekme var:
+
+- **Siparişler:** solda liste, sağda seçili siparişin faturası. Açılışta
+  kendiliğinden gelir. Gruplar: "Önce bir bak" (eksik bilgi, tutmayan tutar),
+  "Kesilmeye hazır" (kargolanmış; yalnızca bunlar kendiliğinden seçilir),
+  "Henüz kargolanmadı". Hazırlanınca sağda üç adımlı yükleme kâğıdı açılır.
+- **Kesilenler:** `belgeler` tablosu; ay toplamları, arama, resmî faturayı
+  tarayıcıda açma, yazdırma, geri alma.
+
+`belgeler.icerik` faturanın tamamını (JSON), `belgeler.xml` yüklenen dosyayı
+saklar. 1.7.0 öncesi belgelerin içeriği ilk açılışta siparişten tamamlanır
+(`/api/gecmis/tamamla`); toplamı kesilen tutarla tutmayan tamamlanmaz.
+`/api/dosyalari-ac` dosyaları veritabanından yeniden yazar, üretim klasörünün
+silinmiş olması sorun değil.
+
+**Eksik bilgiyle fatura üretilmez** (`Fatura.eksikler`); şirkete vergi
+numarasız kesim de buna dahil. Aynı kural `uygulama.js > eksikler()` içinde
+de var, birini değiştirirsen ötekini de değiştir.
+
+**Günlük yedek:** `depo.yedekle()` açılışta `yedek/gunluk/` altına kopya alır,
+son 14 gün tutulur.
+
+## İnternet satışı bilgileri (1.7.0)
+
+509 sayılı tebliğ (IV.2.4.5) internet satışında site adresi, ödeme şekli ve
+tarihi, taşıyanın ünvanı ve VKN'si, gönderim tarihi, iade bölümü ve "Bu satış
+internet üzerinden yapılmıştır." ibaresini zorunlu tutuyor. Hepsiburada kendi
+faturalarında bunları tek bir `cbc:Note` içinde yazıyor (INT2026000000644);
+`ubl.internet_notlari()` aynı biçimi üretiyor.
+
+- Kargo firması takip bağlantısından tanınır (`donustur.KARGO_FIRMALARI`);
+  Shopify'da firma adı "Other" geliyor. Gönderilerin neredeyse hepsi hepsiJET.
+- **İade bölümü** faturanın görünüm şablonundan gelir. Bizim yüklediğimiz
+  faturalarda çıkıp çıkmadığı doğrulanmadı; ilk 1.7.0 taslağında bak.
+
+## Müşteriye fatura maili
+
+e-Faturam mail atmıyor: Portal Ayarları > Genel > "Mail Gönderimlerini
+Aktifleştir" kapalı (24.12.2026). Uygulamaya ayrı mail sistemi bilerek
+yazılmadı: resmî PDF portalda, alıcının e-postası XML'de zaten var. Ayar
+bütün kanalları etkileyebilir; Berke onaylamadan açma.
+
 ## Bilinen eksikler / muhtemel sıradaki işler
+
+- **KDV oranı ürün bazında değil.** Hepsiburada anahtarlık askılarını %10 ile
+  kesiyor, uygulama her şeyi %20. Doğrusu mali müşavire sorulacak.
 
 - **Geçmiş siparişler — çift fatura riski YOK (21.08.2026 teyidi).** Kullanıcı
   Shopify siparişleri için bugüne kadar *hiç* fatura kesmedi; faturalamaya
@@ -319,10 +374,6 @@ temizlenemeyebilir — mümkün olduğunca az taslak oluştur.
   yazılmış) faturada il de ilçe de aynı çıkıyor (ör. Kadıköy / Kadıköy).
   Çözmek için ilçe→il listesi gerekir; kullanıcı gözden geçirme ekranında
   elle düzeltebiliyor.
-- Geçmiş ekranı yok: `belgeler` tablosu her şeyi tutuyor ama arayüzde
-  gösterilmiyor (belge no / ETTN arama, aylık KDV dökümü buradan çıkar).
-- Veritabanının düzenli yedeği yok; yalnızca sayaç `ayarlar.json`'da
-  yedekli.
 
 ## Veritabanı dosyası (12.10.2026, 1.6.0)
 

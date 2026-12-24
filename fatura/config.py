@@ -25,7 +25,7 @@ from dotenv import dotenv_values
 
 KOK = Path(__file__).resolve().parent.parent
 
-SURUM = "1.6.0"
+SURUM = "1.7.0"
 UYGULAMA_ADI = "Magicland Fatura"
 GITHUB_DEPO = "Icepun/shopify-earsiv-fatura"
 
@@ -53,6 +53,12 @@ ALANLAR: dict[str, tuple[str, object]] = {
     "kargoyu_dagit":           ("KARGOYU_DAGIT", True),
     "fatura_notu":             ("FATURA_NOTU", ""),
     "baslangic_tarihi":        ("BASLANGIC_TARIHI", ""),
+    # İnternet satışı bilgileri: faturaya yazılması zorunlu (509 sayılı tebliğ,
+    # IV.2.4.5). Kargo firması gönderinin takip bağlantısından tanınıyor;
+    # buradaki değer yalnızca tanınmayan gönderiler için yedek.
+    "site_adresi":             ("SITE_ADRESI", "https://magicland3d.com"),
+    "kargo_unvan":             ("KARGO_UNVAN", ""),
+    "kargo_vkn":               ("KARGO_VKN", ""),
     # ── Hepsiburada e-Faturam XML üretimi ──
     # Fatura numarası seri + yıl + 9 hane: MGL2026000000001
     "fatura_seri":             ("FATURA_SERI", "MGL"),
@@ -90,7 +96,7 @@ KORUNAN_ALANLAR = {
     "satici_tckn", "satici_ad", "satici_soyad", "satici_vergi_dairesi",
     "satici_mahalle", "satici_bina_no", "satici_kapi_no",
     "satici_ilce", "satici_il", "satici_posta_kodu",
-    "satici_telefon", "satici_eposta", "fatura_seri",
+    "satici_telefon", "satici_eposta", "fatura_seri", "site_adresi",
 } | GIZLI_ALANLAR
 
 _ayarlar: dict = {}
@@ -355,6 +361,9 @@ def _globalleri_tazele() -> None:
     g["KARGOYU_DAGIT"] = bool(a.get("kargoyu_dagit", True))
     g["FATURA_NOTU"] = a.get("fatura_notu", "")
     g["BASLANGIC_TARIHI"] = a.get("baslangic_tarihi", "")
+    g["SITE_ADRESI"] = a.get("site_adresi", "")
+    g["KARGO_UNVAN"] = a.get("kargo_unvan", "")
+    g["KARGO_VKN"] = a.get("kargo_vkn", "")
     # Kayıtlar `fatura.db`'de. Eskiden test modu açıkken `fatura-test.db`'ye
     # yazılıyordu; test modunun arayüzde düğmesi kalmayınca gerçek kayıtlar
     # o dosyada birikti. `depo.eski_veritabanini_tasi()` onu `fatura.db`

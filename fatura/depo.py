@@ -12,6 +12,7 @@ dönülebilir bir iz bırakır.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sqlite3
@@ -57,6 +58,8 @@ CREATE TABLE IF NOT EXISTS belgeler (
     fatura_tarihi  TEXT,                  -- YYYY-AA-GG
     dosya          TEXT,
     durum          TEXT NOT NULL,         -- uretildi | yuklendi | iptal
+    icerik         TEXT,                  -- faturanın tamamı (JSON), ekranda göstermek için
+    xml            TEXT,                  -- portala yüklenen dosyanın kendisi
     olusturma      TEXT NOT NULL,
     guncelleme     TEXT NOT NULL
 );
@@ -149,7 +152,39 @@ def hazirla() -> None:
         sutunlar = {s[1] for s in baglan.execute("PRAGMA table_info(faturalar)")}
         if "belge_no" not in sutunlar:
             baglan.execute("ALTER TABLE faturalar ADD COLUMN belge_no TEXT")
+        sutunlar = {s[1] for s in baglan.execute("PRAGMA table_info(belgeler)")}
+        for ad in ("icerik", "xml"):
+            if ad not in sutunlar:
+                baglan.execute(f"ALTER TABLE belgeler ADD COLUMN {ad} TEXT")
         _eskiyi_tasi(baglan)
+
+
+def yedekle(sakla: int = 14) -> None:
+    """Veritabanının günde bir kopyasını `yedek/gunluk/` klasörüne alır.
+
+    Verilmiş numaraların ve belge geçmişinin tek kaydı bu dosya. Kopya
+    SQLite'ın kendi yedekleme yoluyla alınır; dosya kullanımdayken bile
+    tutarlı olur. En yeni `sakla` kopya tutulur.
+    """
+    klasor = config.VERITABANI.parent / "yedek" / "gunluk"
+    hedef = klasor / f"fatura_{datetime.now():%Y%m%d}.db"
+    if hedef.exists() or not config.VERITABANI.exists():
+        return
+    gecici = hedef.with_suffix(".yeni")
+    try:
+        klasor.mkdir(parents=True, exist_ok=True)
+        kaynak = sqlite3.connect(config.VERITABANI, timeout=15)
+        kopya = sqlite3.connect(gecici)
+        try:
+            kaynak.backup(kopya)
+        finally:
+            kopya.close()
+            kaynak.close()
+        os.replace(gecici, hedef)
+        for eski in sorted(klasor.glob("fatura_*.db"))[:-sakla]:
+            eski.unlink(missing_ok=True)
+    except (OSError, sqlite3.Error) as hata:
+        kayit.error("gunluk yedek alinamadi: %r", hata)
 
 
 def _eskiyi_tasi(baglan: sqlite3.Connection) -> None:
@@ -256,11 +291,12 @@ def belge_uret(
     ettn: str,
     tutar: str,
     fatura_tarihi: str,
-    yaz: Callable[[str], str],
+    yaz: Callable[[str], tuple[str, str]],
+    icerik: dict | None = None,
 ) -> dict:
     """Sıradaki numarayı verir, XML'i yazdırır ve kaydı düşer — tek işlemde.
 
-    `yaz(belge_no)` dosyayı yazıp adını döner. Hata verirse işlem geri
+    `yaz(belge_no)` dosyayı yazıp (dosya adı, xml) döner. Hata verirse işlem geri
     sarılır: numara harcanmaz, yarım kayıt kalmaz. Veritabanı işlem boyunca
     kilitli tutulduğu için iki üretim aynı numarayı alamaz.
 
@@ -275,7 +311,7 @@ def belge_uret(
         try:
             sira = _son_sira(baglan, anahtar) + 1
             belge_no = f"{anahtar}{sira:0{SIRA_HANESI}d}"
-            dosya = yaz(belge_no)
+            dosya, xml = yaz(belge_no)
             baglan.execute(
                 "UPDATE belgeler SET durum = 'iptal', guncelleme = ? "
                 "WHERE siparis_id = ? AND durum != 'iptal'",
@@ -283,10 +319,11 @@ def belge_uret(
             )
             baglan.execute(
                 "INSERT INTO belgeler (belge_no, siparis_id, siparis_no, ettn, "
-                "tutar, fatura_tarihi, dosya, durum, olusturma, guncelleme) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, 'uretildi', ?, ?)",
+                "tutar, fatura_tarihi, dosya, durum, icerik, xml, olusturma, "
+                "guncelleme) VALUES (?, ?, ?, ?, ?, ?, ?, 'uretildi', ?, ?, ?, ?)",
                 (belge_no, siparis_id, siparis_no, ettn, tutar, fatura_tarihi,
-                 dosya, simdi, simdi),
+                 dosya, json.dumps(icerik, ensure_ascii=False) if icerik else None,
+                 xml, simdi, simdi),
             )
             baglan.execute(
                 "INSERT INTO sayac (anahtar, son) VALUES (?, ?) "
@@ -402,9 +439,36 @@ def kayitlari_getir(siparis_idler: list[str]) -> dict[str, dict]:
     return bulunan
 
 
-def gecmis(limit: int = 200) -> list[dict]:
+def _belge_sozlugu(satir: sqlite3.Row) -> dict:
+    belge = dict(satir)
+    belge["icerik"] = json.loads(belge["icerik"]) if belge.get("icerik") else None
+    return belge
+
+
+def belge_getir(belge_no: str) -> dict | None:
+    with baglanti() as baglan:
+        satir = baglan.execute(
+            "SELECT * FROM belgeler WHERE belge_no = ?", (belge_no,)
+        ).fetchone()
+    return _belge_sozlugu(satir) if satir else None
+
+
+def belgeler() -> list[dict]:
+    """Bütün belge geçmişi, yeniden eskiye (XML hariç; liste hafif kalsın)."""
     with baglanti() as baglan:
         satirlar = baglan.execute(
-            "SELECT * FROM faturalar ORDER BY guncelleme DESC LIMIT ?", (limit,)
+            "SELECT belge_no, siparis_id, siparis_no, ettn, tutar, fatura_tarihi, "
+            "durum, icerik, olusturma FROM belgeler ORDER BY olusturma DESC, belge_no DESC"
         ).fetchall()
-    return [dict(satir) for satir in satirlar]
+    return [_belge_sozlugu(satir) for satir in satirlar]
+
+
+def icerik_tamamla(belge_no: str, icerik: dict, fatura_tarihi: str = "") -> None:
+    """İçeriği saklanmamış eski bir belgenin içeriğini ekler; doluysa dokunmaz."""
+    with baglanti() as baglan:
+        baglan.execute(
+            "UPDATE belgeler SET icerik = ?, "
+            "fatura_tarihi = COALESCE(NULLIF(fatura_tarihi, ''), NULLIF(?, '')) "
+            "WHERE belge_no = ? AND icerik IS NULL",
+            (json.dumps(icerik, ensure_ascii=False), fatura_tarihi, belge_no),
+        )

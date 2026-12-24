@@ -31,6 +31,8 @@ SIPARIS_ALANLARI = """
     defaultEmailAddress { emailAddress }
     defaultPhoneNumber { phoneNumber }
   }
+  transactions(first: 5) { kind status gateway processedAt }
+  fulfillments(first: 5) { status createdAt trackingInfo { company url } }
   lineItems(first: 100) {
     nodes {
       title

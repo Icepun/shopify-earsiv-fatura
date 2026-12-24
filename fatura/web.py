@@ -6,7 +6,9 @@ import os
 import re
 import sys
 import uuid
+import webbrowser
 import zipfile
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
@@ -26,6 +28,11 @@ uygulama = FastAPI(title="Shopify → e-Arşiv Fatura")
 # Paketlenmiş .exe içinde static/ geçici klasöre açılır; yolu config verir.
 KOK = config.kaynak_klasoru()
 
+PORTAL_ADRESI = "https://www.hepsiburadaefaturam.com/"
+# Kesilmiş e-Arşiv faturaların herkese açık doğrulama sayfası; adres,
+# portalın kendi faturalarındaki "Fatura Doğrulama Linki"nden.
+RESMI_FATURA_ADRESI = "https://edonusum.uyum.com.tr/Genel/Fatura/"
+
 # Son listelenen siparişlerin numaraları (id -> "#1105"); yalnızca mesajlarda
 # okunaklı ad göstermek için. Fatura verisi bellekte tutulmuyor: önizleme ve
 # üretim her seferinde Shopify'dan taze çekiyor (bkz. _taze_faturalar).
@@ -40,6 +47,7 @@ def _fatura_sozlugu(fatura: Fatura) -> dict:
         "siparis_id": fatura.siparis_id,
         "siparis_no": fatura.siparis_no,
         "tarih": fatura.tarih,
+        "saat": fatura.saat,
         "alici": {
             "ad": fatura.alici.ad,
             "soyad": fatura.alici.soyad,
@@ -49,6 +57,7 @@ def _fatura_sozlugu(fatura: Fatura) -> dict:
             "adres": fatura.alici.adres,
             "ilce": fatura.alici.ilce,
             "sehir": fatura.alici.sehir,
+            "posta_kodu": fatura.alici.posta_kodu,
             "telefon": fatura.alici.telefon,
             "eposta": fatura.alici.eposta,
         },
@@ -59,6 +68,7 @@ def _fatura_sozlugu(fatura: Fatura) -> dict:
                 "birim_fiyat": f"{k.birim_fiyat:.2f}",
                 "matrah": f"{k.matrah:.2f}",
                 "kdv": f"{k.kdv:.2f}",
+                "kdv_orani": k.kdv_orani,
                 "dahil": f"{k.dahil:.2f}",
             }
             for k in fatura.kalemler
@@ -68,6 +78,8 @@ def _fatura_sozlugu(fatura: Fatura) -> dict:
         "toplam": f"{fatura.toplam:.2f}",
         "tahsil_edilen": f"{fatura.tahsil_edilen:.2f}",
         "sapma": f"{fatura.sapma:.2f}",
+        "internet": asdict(fatura.internet),
+        "eksikler": fatura.eksikler,
         "uyarilar": fatura.uyarilar,
     }
 
@@ -75,7 +87,7 @@ def _fatura_sozlugu(fatura: Fatura) -> dict:
 def _duzeltmeleri_uygula(fatura: Fatura, duzeltmeler: dict) -> None:
     for alan in (
         "ad", "soyad", "unvan", "vkn_tckn", "vergi_dairesi",
-        "adres", "ilce", "sehir", "telefon", "eposta",
+        "adres", "ilce", "sehir", "posta_kodu", "telefon", "eposta",
     ):
         if alan in duzeltmeler and duzeltmeler[alan] is not None:
             setattr(fatura.alici, alan, str(duzeltmeler[alan]).strip())
@@ -153,6 +165,7 @@ def _baslangic() -> None:
     kayit.info("acilis: surum %s", config.SURUM)
     depo.eski_veritabanini_tasi()
     depo.hazirla()
+    depo.yedekle()
 
 
 @uygulama.exception_handler(Exception)
@@ -197,6 +210,7 @@ def ayarlar() -> dict:
         "eksik_ayarlar": config.eksik_ayarlar(),
         "surum": config.SURUM,
         "duzenlenebilir": duzenlenebilir,
+        "satici": asdict(_satici_ayarlardan()),
         "dolu_gizliler": {ad: bool(ham.get(ad)) for ad in config.GIZLI_ALANLAR},
     }
 
@@ -226,6 +240,15 @@ def ayarlari_kaydet(istek: AyarIstegi) -> dict:
             raise HTTPException(
                 400, "Seri 3 karakter olmalı: yalnızca A-Z harfleri ve rakam."
             )
+
+    # Faturaya olduğu gibi yazılıyor; "magicland3d.com" de kabul edilsin.
+    site = str(yeni.get("site_adresi") or "").strip().rstrip("/")
+    if site:
+        if not re.match(r"https?://", site, re.I):
+            site = "https://" + site
+        if not re.fullmatch(r"https?://[^\s/]+\.[^\s]+", site, re.I):
+            raise HTTPException(400, "Site adresi geçersiz görünüyor.")
+        yeni["site_adresi"] = site
 
     config.kaydet(yeni)
 
@@ -305,20 +328,13 @@ def siparisler(
     limit: int = 200,
     baslangic: str = "",
     bitis: str = "",
-    hepsi: bool = False,
     gizliler: bool = False,
 ) -> dict:
-    """Siparişleri getirir ve her birinin fatura durumunu işaretler.
-
-    hepsi=True ise faturalanmış siparişler de listelenir; onlar seçilemez,
-    yalnızca durumu görünsün diye gösterilir.
-    """
+    """Faturası kesilmemiş siparişleri kesilecek halleriyle getirir."""
     try:
-        istemci = Shopify()
-        ham = istemci.faturalanmamis_siparisler(
+        ham = Shopify().faturalanmamis_siparisler(
             tetikleyici=tetikleyici, limit=limit,
             baslangic=baslangic, bitis=bitis,
-            yalnizca_faturasiz=not hepsi,
         )
     except ShopifyHatasi as hata:
         raise HTTPException(400, str(hata))
@@ -347,6 +363,11 @@ def siparisler(
         else:
             durum = "bekliyor"
 
+        if durum == "faturalandi":
+            # Etiketi eksik kalmış ama burada kesilmiş sipariş: yeniden
+            # faturalanmasın diye listeye girmez, Kesilenler'de görünür.
+            continue
+
         satir = _fatura_sozlugu(fatura)
         satir["durum"] = "gizli" if gizli_mi else durum
         satir["gizli"] = gizli_mi
@@ -365,28 +386,6 @@ def siparisler(
     }
 
 
-@uygulama.post("/api/onizleme")
-def onizleme(istek: TaslakIstegi) -> dict:
-    """Seçilenleri düzeltmelerle birlikte gözden geçirmeye hazırlar.
-
-    XML üretmez; kullanıcı kontrol ettikten sonra /api/xml-uret çağrılır.
-    """
-    sonuc = []
-    for fatura in _taze_faturalar(istek.siparis_idler, istek.duzeltmeler):
-        satir = _fatura_sozlugu(fatura)
-        # İlçe burada aranmıyor: portal adresi yazıldığı gibi kabul ediyor,
-        # müşterilerin yarısından fazlası da ilçeyi ayrıca yazmıyor.
-        satir["eksikler"] = [
-            ad for ad, deger in (
-                ("şehir", fatura.alici.sehir),
-                ("adres", fatura.alici.adres),
-                ("ad soyad", (fatura.alici.ad + fatura.alici.soyad)),
-            ) if not (deger or "").strip()
-        ]
-        sonuc.append(satir)
-    return {"adet": len(sonuc), "faturalar": sonuc}
-
-
 def _satici_ayarlardan() -> ubl.Satici:
     a = config.ayarlar()
     return ubl.Satici(
@@ -397,6 +396,7 @@ def _satici_ayarlardan() -> ubl.Satici:
         kapi_no=a.get("satici_kapi_no", ""), ilce=a.get("satici_ilce", ""),
         il=a.get("satici_il", ""), posta_kodu=a.get("satici_posta_kodu", ""),
         telefon=a.get("satici_telefon", ""), eposta=a.get("satici_eposta", ""),
+        website=a.get("site_adresi", ""),
     )
 
 
@@ -421,6 +421,10 @@ def xml_uret(istek: TaslakIstegi) -> dict:
         raise HTTPException(
             400, "Faturalanacak tutarı olmayan sipariş var: " + ", ".join(kalemsiz)
         )
+    eksikli = [f"{f.siparis_no} ({', '.join(f.eksikler)})"
+               for f in secilen if f.eksikler]
+    if eksikli:
+        raise HTTPException(400, "Eksik bilgi var: " + "; ".join(eksikli) + ".")
     degisen = [
         f.siparis_no for f in secilen
         if istek.beklenen_toplamlar.get(f.siparis_id) not in (None, f"{f.toplam:.2f}")
@@ -455,7 +459,7 @@ def xml_uret(istek: TaslakIstegi) -> dict:
         ettn = str(uuid.uuid4())
         yazilan: list[Path] = []
 
-        def yaz(belge_no: str) -> str:
+        def yaz(belge_no: str) -> tuple[str, str]:
             xml = ubl.ubl_fatura(
                 fatura, satici, belge_no=belge_no, ettn=ettn,
                 belge_tarihi=belge_tarihi, belge_saati=belge_saati,
@@ -463,7 +467,7 @@ def xml_uret(istek: TaslakIstegi) -> dict:
             ad = ubl.dosya_adi(satici.tckn, belge_no, ettn)
             yazilan.append(klasor / ad)
             (klasor / ad).write_text(xml, encoding="utf-8")
-            return ad
+            return ad, xml
 
         # Numara, dosya ve kayıt tek işlemde: portal her ETTN'yi bir kez
         # kabul ediyor, iz kalmazsa aynı siparişe ikinci fatura üretilebilir.
@@ -474,6 +478,10 @@ def xml_uret(istek: TaslakIstegi) -> dict:
                 siparis_id=fatura.siparis_id, siparis_no=fatura.siparis_no,
                 ettn=ettn, tutar=f"{fatura.toplam:.2f}",
                 fatura_tarihi=belge_tarihi, yaz=yaz,
+                icerik={
+                    **_fatura_sozlugu(fatura),
+                    "belge_saati": belge_saati or fatura.saat,
+                },
             )
         except Exception as hata:  # disk, veritabanı ya da beklenmeyen veri
             for yol in yazilan:
@@ -522,24 +530,55 @@ def xml_uret(istek: TaslakIstegi) -> dict:
     }
 
 
-class KlasorIstegi(BaseModel):
-    klasor: str
+@uygulama.post("/api/dosyalari-ac")
+def dosyalari_ac(istek: IsaretIstegi) -> dict:
+    """Yüklenmeyi bekleyen faturaların XML'lerini tek klasöre koyup açar.
+
+    Dosyalar veritabanındaki kopyadan yazılır: üretim klasörü silinmiş ya da
+    uygulama yeniden açılmış olsa bile aynı faturalar yeniden bulunabilir.
+    """
+    kayitlar = depo.kayitlari_getir(istek.siparis_idler)
+    belgeler = [
+        b for k in kayitlar.values()
+        if k.get("belge_no") and (b := depo.belge_getir(k["belge_no"])) and b["xml"]
+    ]
+    if not belgeler:
+        raise HTTPException(400, "Bu faturaların dosyası kayıtlı değil.")
+    belgeler.sort(key=lambda b: b["belge_no"])
+
+    klasor = config.veri_klasoru() / "faturalar" / "Yuklenecek"
+    klasor.mkdir(parents=True, exist_ok=True)
+    # Klasörde yalnızca şimdi yüklenecekler dursun; eskisi kalırsa portala
+    # ikinci kez yüklenebilir.
+    for eski in (*klasor.glob("*.xml"), *klasor.glob("*.zip")):
+        eski.unlink(missing_ok=True)
+    zip_adi = f"faturalar_{len(belgeler)}_adet.zip"
+    with zipfile.ZipFile(klasor / zip_adi, "w", zipfile.ZIP_DEFLATED) as z:
+        for belge in belgeler:
+            (klasor / belge["dosya"]).write_text(belge["xml"], encoding="utf-8")
+            z.write(klasor / belge["dosya"], arcname=belge["dosya"])
+    if sys.platform == "win32":
+        os.startfile(str(klasor))
+    return {"adet": len(belgeler), "zip": zip_adi}
 
 
-@uygulama.post("/api/klasoru-ac")
-def klasoru_ac(istek: KlasorIstegi) -> dict:
-    """Üretilen XML'lerin klasörünü Dosya Gezgini'nde açar."""
-    kok = (config.veri_klasoru() / "faturalar").resolve()
-    yol = Path(istek.klasor)
-    try:
-        # Yalnızca kendi ürettiğimiz klasörler açılabilsin.
-        yol.resolve().relative_to(kok)
-    except ValueError:
-        raise HTTPException(400, "Klasör açılamadı.")
-    if sys.platform == "win32" and yol.is_dir():
-        os.startfile(str(yol))
-        return {"tamam": True}
-    return {"tamam": False}
+class SayfaIstegi(BaseModel):
+    sayfa: str
+    belge_no: str = ""
+
+
+@uygulama.post("/api/tarayicida-ac")
+def tarayicida_ac(istek: SayfaIstegi) -> dict:
+    """e-Faturam'ı ya da bir faturanın resmî halini varsayılan tarayıcıda açar."""
+    if istek.sayfa == "portal":
+        adres = PORTAL_ADRESI
+    else:
+        belge = depo.belge_getir(istek.belge_no)
+        if not belge or not belge.get("ettn"):
+            raise HTTPException(400, "Bu faturanın resmî bağlantısı yok.")
+        adres = RESMI_FATURA_ADRESI + belge["ettn"]
+    webbrowser.open(adres)
+    return {"tamam": True}
 
 
 @uygulama.post("/api/isaretle")
@@ -646,7 +685,45 @@ def tani() -> dict:
 
 @uygulama.get("/api/gecmis")
 def gecmis() -> dict:
-    return {"kayitlar": depo.gecmis()}
+    """Uygulamadan kesilmiş bütün faturalar (iptaller dahil), yeniden eskiye."""
+    return {"belgeler": depo.belgeler()}
+
+
+class TamamlaIstegi(BaseModel):
+    belge_nolar: list[str]
+
+
+@uygulama.post("/api/gecmis/tamamla")
+def gecmisi_tamamla(istek: TamamlaIstegi) -> dict:
+    """İçeriği saklanmamış eski faturaları sipariş bilgilerinden tamamlar.
+
+    1.7.0'dan önce yalnızca numara ve tutar saklanıyordu. Toplamı kesilen
+    tutarla birebir tutmayanlar tamamlanmaz; yanlış bir fatura göstermektense
+    yalnızca numarası görünsün. İnternet satışı notu o faturalarda yoktu,
+    burada da eklenmez.
+    """
+    belgeler = [
+        b for no in istek.belge_nolar[:50]
+        if (b := depo.belge_getir(no)) and not b["icerik"]
+    ]
+    if not belgeler:
+        return {"tamamlanan": []}
+    try:
+        ham = Shopify().siparisleri_getir([b["siparis_id"] for b in belgeler])
+    except ShopifyHatasi as hata:
+        raise HTTPException(400, str(hata))
+    tamamlanan = []
+    for belge in belgeler:
+        siparis = ham.get(belge["siparis_id"])
+        if not siparis:
+            continue
+        icerik = _fatura_sozlugu(siparisi_faturaya_cevir(siparis))
+        if icerik["toplam"] != belge["tutar"]:
+            continue
+        icerik.update(internet={}, eksikler=[], uyarilar=[], yeniden=True)
+        depo.icerik_tamamla(belge["belge_no"], icerik)
+        tamamlanan.append({"belge_no": belge["belge_no"], "icerik": icerik})
+    return {"tamamlanan": tamamlanan}
 
 
 # ─── güncelleme ──────────────────────────────────────────────────────
