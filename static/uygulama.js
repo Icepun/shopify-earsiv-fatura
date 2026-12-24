@@ -326,7 +326,7 @@ function aliciFormu(a, e) {
 }
 
 // Müşteri ürünü geri gönderirken doldurup imzalar; gider pusulası yerine geçer.
-const IADE_BOLUMU = `<div class="iade-bolumu"><p><b>İade bölümü.</b> İade ederken doldurup imzalayın ve ürünle birlikte gönderin.</p>
+const IADE_BOLUMU = `<div class="iade-bolumu"><p><b>İade bölümü.</b> İade ederken doldurup imzala ve ürünle birlikte gönder.</p>
   <table><thead><tr><th>İade edilen ürün</th><th>Miktar</th><th>Birim fiyat</th><th>Tutar</th></tr></thead>
     <tbody><tr><td></td><td></td><td></td><td></td></tr></tbody></table>
   <table><tbody><tr><td>İade edenin adı soyadı:</td><td>Adresi:</td><td>İmzası:</td></tr></tbody></table></div>`;
@@ -503,7 +503,8 @@ function teslimMasasi(animasyon) {
         Sonra <b>Taslak</b> sayfasında hepsini seçip <b>Gönder</b>'e bas.</p>
         <button data-teslim="portal" class="${t.adim === 1 ? "birincil" : ""}">e-Faturam'ı Aç</button></li>
       <li><p>Gönderdiysen burada işaretle. Siparişler Shopify'da faturalandı olarak görünür.</p>
-        ${durum.mailHazir ? `<label class="mail-sec"><input type="checkbox" data-teslim-mail ${t.mail ? "checked" : ""}> Faturaları müşterilere maille gönder</label>`
+        ${durum.mailHazir ? `<div class="mail-sec"><label><input type="checkbox" data-teslim-mail ${t.mail ? "checked" : ""}> Faturaları müşterilere maille gönder</label>
+        <button data-teslim="mail" class="sade" ${kapali}>Gidecek maili gör</button></div>`
     : '<p class="mail-not">Müşterilere mail gitmesi için Ayarlar\'dan e-posta şifreni gir.</p>'}
         <button data-teslim="isaretle" class="${t.adim >= 2 ? "birincil" : ""}" ${kapali}>${n > 1 ? `${n} Faturayı` : "Faturayı"} Kesildi İşaretle</button>
         <button data-teslim="vazgec" class="sade" ${kapali}>Vazgeç</button>
@@ -537,6 +538,8 @@ $("#yuzey").addEventListener("click", async (o) => {
       await cagir("/api/tarayicida-ac", { sayfa: "portal" });
       t.adim = 2;
       teslimMasasi();
+    } else if (is === "mail") {
+      await mailiGoster(durum.bekleyenler.filter((b) => idler.includes(b.siparis_id)).map((b) => b.belge_no));
     } else if (is === "isaretle") {
       if (!await onay("Portalda gönderdin mi?",
         `${idler.length} sipariş faturalandı olarak işaretlenecek${t.mail && durum.mailHazir ? " ve faturalar müşterilere maille gidecek" : ""}. Taslakta kalan fatura resmî sayılmaz.`,
@@ -753,12 +756,53 @@ function belgeMasasi(animasyon) {
   }), animasyon);
 }
 
+/** Gidecek maili gösterir. `gonder` verilirse onay yerine geçer: basılırsa true döner. */
+async function mailiGoster(nolar, { gonder = "", konu = "", metin = "" } = {}) {
+  const pencere = $("#mail"), cerceve = $("#mail-cerceve");
+  let sira = 0, gorunum = "mail", veri = null;
+  const ciz = () => {
+    document.querySelectorAll("[data-mail-gorunum]").forEach((d) => d.setAttribute("aria-pressed", d.dataset.mailGorunum === gorunum));
+    if (gorunum === "mail") {
+      cerceve.setAttribute("sandbox", "");
+      cerceve.removeAttribute("src");
+      cerceve.srcdoc = veri.html;
+    } else {
+      cerceve.removeAttribute("sandbox");
+      cerceve.removeAttribute("srcdoc");
+      cerceve.src = "/?belge=" + encodeURIComponent(veri.belge_no);
+    }
+  };
+  const getir = async () => {
+    veri = await cagir("/api/mail-onizleme", { belge_no: nolar[sira] || "", konu, metin });
+    $("#mail-kimden").textContent = veri.kimden;
+    $("#mail-kime").textContent = veri.kime || "E-posta adresi yok, bu müşteriye mail gitmez";
+    $("#mail-konu").textContent = veri.konu;
+    $("[data-mail-gorunum=ek]").disabled = !veri.belge_no;
+    $("#mail-sira").textContent = nolar.length > 1 ? `${sira + 1} / ${nolar.length}` : "";
+    $("#mail-onceki").hidden = $("#mail-sonraki").hidden = nolar.length < 2;
+    $("#mail-onceki").disabled = sira === 0;
+    $("#mail-sonraki").disabled = sira >= nolar.length - 1;
+    ciz();
+  };
+  const git = (fark) => { sira += fark; getir().catch((h) => mesaj(h.message, "hata")); };
+  await getir();
+  $("#mail-gonder").hidden = !gonder;
+  $("#mail-gonder").textContent = gonder;
+  document.querySelectorAll("[data-mail-gorunum]").forEach((d) => { d.onclick = () => { gorunum = d.dataset.mailGorunum; ciz(); }; });
+  $("#mail-onceki").onclick = () => git(-1);
+  $("#mail-sonraki").onclick = () => git(1);
+  $("#mail-kapat").onclick = () => pencere.close("");
+  $("#mail-gonder").onclick = () => pencere.close("evet");
+  pencere.returnValue = "";
+  pencere.showModal();
+  return new Promise((coz) => { pencere.onclose = () => coz(pencere.returnValue === "evet"); });
+}
+
 async function tekMail(b, dugme) {
   if (!durum.mailHazir) { mesaj("Önce Ayarlar'dan e-posta şifreni gir.", "uyari"); return; }
   const adres = b.icerik.alici.eposta;
   if (!adres) { mesaj("Bu müşterinin e-posta adresi yok.", "hata"); return; }
-  if (!await onay("Fatura müşteriye gönderilsin mi?",
-    `${b.belge_no} numaralı fatura ${adres} adresine gidecek.${b.mail_zamani ? " Bu fatura daha önce gönderildi." : ""}`, "Gönder")) return;
+  if (!await mailiGoster([b.belge_no], { gonder: b.mail_zamani ? "Yeniden Gönder" : "Gönder" })) return;
   dugme.disabled = true;
   dugme.textContent = "Gönderiliyor…";
   $("#akis").classList.add("acik");
@@ -816,6 +860,7 @@ const AYAR = {
   "a-s-ilce": "satici_ilce", "a-s-il": "satici_il", "a-s-posta": "satici_posta_kodu", "a-s-tel": "satici_telefon",
   "a-s-eposta": "satici_eposta", "a-seri": "fatura_seri", "a-kargo-unvan": "kargo_unvan", "a-kargo-vkn": "kargo_vkn",
   "a-eposta": "eposta_adresi", "a-eposta-sunucu": "eposta_sunucu",
+  "a-eposta-konu": "eposta_konu", "a-eposta-metin": "eposta_metin",
 };
 // Sıra yalnızca elle değiştirilirse gönderilir; yoksa kaydetmek sayacı geri sarardı.
 let yuklenenSira = "";
@@ -885,6 +930,10 @@ $("#a-sina").addEventListener("click", async () => {
   } catch (h) { $("#a-sinav").innerHTML = sonucKutusu(h.message); }
   d.disabled = false;
   d.textContent = "Shopify Bağlantısını Dene";
+});
+$("#a-mail-onizle").addEventListener("click", () => {
+  mailiGoster([], { konu: $("#a-eposta-konu").value, metin: $("#a-eposta-metin").value })
+    .catch((h) => { $("#a-mail-sonuc").innerHTML = sonucKutusu(h.message); });
 });
 $("#a-mail-dene").addEventListener("click", async () => {
   const d = $("#a-mail-dene");

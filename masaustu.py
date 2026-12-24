@@ -107,7 +107,7 @@ def main() -> int:
             pencere.load_html(
                 "<body style='font:15px system-ui;padding:40px'>"
                 "<h3>Uygulama başlatılamadı</h3>"
-                "<p>Lütfen kapatıp yeniden açın.</p></body>"
+                "<p>Kapatıp yeniden aç.</p></body>"
             )
 
     # private_mode=True (varsayılan) şart: kapalıyken WebView2 sabit bir

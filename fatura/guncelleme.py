@@ -83,7 +83,7 @@ def guncelleme_kontrol() -> dict:
 
     etiket = veri.get("tag_name") or veri.get("name") or ""
     if not daha_yeni_mi(etiket, config.SURUM):
-        return {**temel, "mesaj": "En güncel sürümü kullanıyorsunuz."}
+        return {**temel, "mesaj": "En güncel sürümü kullanıyorsun."}
 
     exe = None
     for varlik in veri.get("assets") or []:

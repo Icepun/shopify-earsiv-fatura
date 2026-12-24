@@ -132,7 +132,7 @@ def _taze_faturalar(siparis_idler: list[str], duzeltmeler: dict) -> list[Fatura]
             faturalar.append(fatura)
     if sorunlar:
         raise HTTPException(
-            400, ", ".join(sorunlar) + ". Siparişleri yeniden getirin."
+            400, ", ".join(sorunlar) + ". Yenile'ye bas."
         )
     return faturalar
 
@@ -178,7 +178,7 @@ async def _beklenmeyen_hata(istek: Request, hata: Exception) -> JSONResponse:
     kayit.error("beklenmeyen hata: %s %s", istek.method, istek.url.path, exc_info=hata)
     return JSONResponse(
         status_code=500,
-        content={"detail": "Beklenmeyen bir sorun oluştu. Yeniden deneyin."},
+        content={"detail": "Beklenmeyen bir sorun oluştu. Yeniden dene."},
     )
 
 
@@ -254,6 +254,10 @@ def ayarlari_kaydet(istek: AyarIstegi) -> dict:
     adres = str(yeni.get("eposta_adresi") or "").strip()
     if adres and not eposta.adres_gecerli(adres):
         raise HTTPException(400, "E-posta adresi geçersiz görünüyor.")
+    # Boş bırakılan mail metni hazır metne döner.
+    for ad in ("eposta_konu", "eposta_metin"):
+        if ad in yeni and not str(yeni[ad] or "").strip():
+            yeni[ad] = config.ALANLAR[ad][1]
 
     config.kaydet(yeni)
 
@@ -437,7 +441,7 @@ def xml_uret(istek: TaslakIstegi) -> dict:
     if degisen:
         raise HTTPException(
             400, "Tutarı değişen sipariş var: " + ", ".join(degisen)
-            + ". Siparişleri yeniden getirin."
+            + ". Yenile'ye bas."
         )
 
     # Numaralar eskiden yeniye verilir: belge numarası büyüdükçe fatura
@@ -793,10 +797,50 @@ def mail_gonder(istek: MailIstegi, http: Request) -> dict:
     return {"gonderildi": True}
 
 
+# Henüz fatura yoksa önizlemede gösterilen uydurma fatura.
+ORNEK_BELGE = {
+    "belge_no": "MGL2026000000001", "siparis_no": "#1001", "tutar": "449.99", "ettn": "",
+    "icerik": {"alici": {"ad": "Ayşe", "soyad": "Yılmaz", "eposta": "musteri@ornek.com"}},
+}
+
+
+def _son_belge() -> dict | None:
+    return next((b for b in depo.belgeler() if b["durum"] != "iptal" and b["icerik"]), None)
+
+
+class OnizlemeIstegi(BaseModel):
+    belge_no: str = ""
+    konu: str = ""
+    metin: str = ""
+
+
+@uygulama.post("/api/mail-onizleme")
+def mail_onizleme(istek: OnizlemeIstegi) -> dict:
+    """Müşteriye gidecek mailin birebir görünümü; hiçbir şey göndermez."""
+    bulunan = depo.belge_getir(istek.belge_no) if istek.belge_no else _son_belge()
+    if istek.belge_no and not (bulunan and bulunan["icerik"]):
+        raise HTTPException(400, "Bu faturanın ayrıntısı kayıtlı değil.")
+    belge = bulunan or ORNEK_BELGE
+    icerik = eposta.fatura_icerigi(
+        belge, RESMI_FATURA_ADRESI + (belge["ettn"] or ""), eposta.logo_verisi(),
+        istek.konu.strip(), istek.metin.strip(),
+    )
+    return {
+        "kime": belge["icerik"]["alici"].get("eposta") or "",
+        "kimden": config.ayarlar().get("eposta_adresi", ""),
+        "konu": icerik["konu"], "html": icerik["html"],
+        "belge_no": belge["belge_no"] if bulunan else "",
+    }
+
+
 @uygulama.post("/api/mail-dene")
-def mail_dene() -> dict:
+def mail_dene(http: Request) -> dict:
+    bulunan = _son_belge()
+    belge = bulunan or ORNEK_BELGE
+    sayfa = f"http://127.0.0.1:{http.url.port}/?belge={belge['belge_no']}" if bulunan else ""
     try:
-        return {"adres": eposta.deneme_gonder()}
+        return {"adres": eposta.deneme_gonder(
+            belge, RESMI_FATURA_ADRESI + (belge["ettn"] or ""), sayfa)}
     except eposta.EpostaHatasi as hata:
         raise HTTPException(400, str(hata))
 

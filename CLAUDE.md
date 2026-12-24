@@ -354,6 +354,12 @@ Hostinger SMTP, 465/SSL. Şifreyi kullanıcı Ayarlar'dan girer, arayüze geri
 gönderilmez. e-Faturam'ın kendi mail ayarı kapalı kalmalı, yoksa müşteriye iki
 mail gider.
 
+- **Müşteriye "sen" denir, "siz" denmez** (marka dili): mail, PDF'teki iade
+  bölümü ve müşterinin gördüğü her yazı.
+- Konu ve metin Ayarlar'dan değişir (`eposta_konu`, `eposta_metin`; `{ad}`,
+  `{siparis}`). Önizleme (`/api/mail-onizleme`) ile gönderim aynı
+  `eposta.fatura_icerigi()`'ni kullanır; ekranda görülen neyse o gider. Logo
+  mailin içinde gömülü (`static/mail_logo.png`).
 - "Kesildi İşaretle"den sonra kutusu işaretliyse otomatik, Kesilenler'den tek
   tek. `belgeler.mail_zamani` doluysa yalnızca kullanıcı isterse yinelenir.
   Yalnızca `yuklendi` durumundaki belge gönderilir.

@@ -31,7 +31,8 @@ body {
 .bosluk { flex: 1; }
 small { font-size: 12px; color: var(--soluk); }
 
-button, input, select { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
+textarea { resize: vertical; line-height: 1.5; }
 button {
   padding: 8px 14px; border: 1px solid var(--cizgi); border-radius: 6px;
   background: var(--kart); font-weight: 600; cursor: pointer;
@@ -47,7 +48,7 @@ button.buyuk { padding: 11px 18px; }
 button.sade { border-color: transparent; background: transparent; }
 button.sade:hover:not(:disabled) { background: var(--vurgu-zemin); border-color: transparent; }
 :focus-visible { outline: 2px solid var(--vurgu); outline-offset: 2px; }
-input:not([type=checkbox]):not([type=file]), select {
+input:not([type=checkbox]):not([type=file]), select, textarea {
   width: 100%; padding: 8px 10px; border: 1px solid var(--cizgi); border-radius: 6px;
   background: var(--kart); transition: border-color .15s;
 }
@@ -235,7 +236,9 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(400p
 .kagit .cubuk > i { background: #0b6b62; }
 .kagit input[type=checkbox] { accent-color: #0b6b62; }
 
-.mail-sec { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.mail-sec, .mail-sec label { display: flex; align-items: center; gap: 8px; }
+.mail-sec { margin-bottom: 8px; }
+.mail-sec button { text-decoration: underline; text-underline-offset: 3px; }
 .mail-not { margin: 0 0 10px; color: var(--kagit-soluk); font-size: 13px; }
 
 /* ── mesajlar ── */
@@ -258,6 +261,19 @@ dialog h2 { margin: 0; font: 600 19px/1.25 var(--baslik); }
 #onay { width: min(440px, 92vw); }
 #onay p { white-space: pre-line; margin: 10px 0 20px; }
 .dugmeler { display: flex; justify-content: flex-end; gap: 8px; }
+#mail { width: min(700px, 95vw); height: min(780px, 92vh); padding: 0; overflow: hidden; }
+#mail[open] { display: flex; flex-direction: column; }
+.mail-ust { display: flex; gap: 16px; align-items: flex-end; padding: 16px 20px 12px; border-bottom: 1px solid var(--cizgi); }
+.mail-ust dl { flex: 1; min-width: 0; margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; }
+.mail-ust dt { color: var(--soluk); }
+.mail-ust dd { margin: 0; overflow-wrap: anywhere; }
+#mail-konu { font-weight: 600; }
+.mail-sekme { display: flex; flex: none; }
+.mail-sekme button:first-child { border-radius: 6px 0 0 6px; }
+.mail-sekme button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
+.mail-sekme button[aria-pressed=true] { background: var(--vurgu-zemin); border-color: var(--vurgu); z-index: 1; }
+#mail-cerceve { flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; }
+.mail-alt { display: flex; align-items: center; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--cizgi); }
 #ayarlar { width: min(640px, 94vw); max-height: 90vh; padding: 0; overflow: hidden; }
 #ayarlar[open] { display: flex; flex-direction: column; }
 .ayar-ust { display: flex; justify-content: space-between; align-items: center; padding: 14px 14px 14px 22px; border-bottom: 1px solid var(--cizgi); }

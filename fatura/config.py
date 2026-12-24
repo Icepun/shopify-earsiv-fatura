@@ -25,7 +25,7 @@ from dotenv import dotenv_values
 
 KOK = Path(__file__).resolve().parent.parent
 
-SURUM = "1.9.0"
+SURUM = "1.10.0"
 UYGULAMA_ADI = "Magicland Fatura"
 MAGAZA_ADI = "Magicland 3D"
 GITHUB_DEPO = "Icepun/shopify-earsiv-fatura"
@@ -66,6 +66,12 @@ ALANLAR: dict[str, tuple[str, object]] = {
     "eposta_adresi":           ("EPOSTA_ADRESI", "info@magicland3d.com"),
     "eposta_sifre":            ("EPOSTA_SIFRE", ""),
     "eposta_sunucu":           ("EPOSTA_SUNUCU", "smtp.hostinger.com"),
+    # {ad} ve {siparis} gönderirken müşterinin adı ve sipariş numarası olur.
+    "eposta_konu":             ("EPOSTA_KONU", "{siparis} numaralı siparişinin faturası"),
+    "eposta_metin":            ("EPOSTA_METIN",
+                                "Merhaba {ad},\n\n"
+                                "{siparis} numaralı siparişinin faturası ekte. "
+                                "Bizi tercih ettiğin için teşekkür ederiz."),
     # ── Hepsiburada e-Faturam XML üretimi ──
     # Fatura numarası seri + yıl + 9 hane: MGL2026000000001
     "fatura_seri":             ("FATURA_SERI", "MGL"),

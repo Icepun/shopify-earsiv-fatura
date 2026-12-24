@@ -170,7 +170,7 @@ class _TokenDeposu:
         except httpx.HTTPError as hata:
             kayit.warning("shopify token baglanti hatasi: %r", hata)
             raise ShopifyHatasi(
-                "Shopify'a ulaşılamadı. İnternet bağlantınızı kontrol edin."
+                "Shopify'a ulaşılamadı. İnternet bağlantını kontrol et."
             )
 
         try:
@@ -198,7 +198,7 @@ def _token_hatasi(veri: dict, durum: int) -> str:
         return (
             "Uygulama ile mağaza aynı Shopify organizasyonunda görünmüyor "
             "(shop_not_permitted). Dev Dashboard'da uygulamanın bu mağazaya "
-            "kurulu olduğunu ve SHOPIFY_STORE değerinin doğru olduğunu kontrol edin."
+            "kurulu olduğunu ve SHOPIFY_STORE değerinin doğru olduğunu kontrol et."
         )
     if "invalid_client" in ham or durum in (400, 401):
         return (
@@ -268,11 +268,11 @@ class Shopify:
                 )
         except httpx.TimeoutException as hata:
             kayit.warning("shopify zaman asimi: %r", hata)
-            raise ShopifyHatasi("Shopify yanıt vermedi. Biraz sonra yeniden deneyin.")
+            raise ShopifyHatasi("Shopify yanıt vermedi. Biraz sonra yeniden dene.")
         except httpx.HTTPError as hata:
             kayit.warning("shopify baglanti hatasi: %r", hata)
             raise ShopifyHatasi(
-                "Shopify'a ulaşılamadı. İnternet bağlantınızı kontrol edin."
+                "Shopify'a ulaşılamadı. İnternet bağlantını kontrol et."
             )
         if cevap.status_code == 401 and not self._sabit_token and tekrar:
             # Token 24 saatte doluyor; uzun açık kalan panelde süresi geçmiş
@@ -287,7 +287,7 @@ class Shopify:
             veri = cevap.json()
         except ValueError:
             kayit.warning("shopify yaniti okunamadi: %s", cevap.text[:500])
-            raise ShopifyHatasi("Shopify'dan beklenmeyen bir yanıt geldi. Yeniden deneyin.")
+            raise ShopifyHatasi("Shopify'dan beklenmeyen bir yanıt geldi. Yeniden dene.")
         if veri.get("errors"):
             kayit.warning("shopify graphql hatasi: %s", veri["errors"])
             raise ShopifyHatasi(f"Shopify GraphQL hatası: {veri['errors']}")

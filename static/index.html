@@ -80,6 +80,16 @@
   <div class="dugmeler"><button class="sade" value="hayir" id="onay-hayir">Vazgeç</button><button class="birincil" value="evet" id="onay-evet"></button></div>
 </dialog>
 
+<dialog id="mail">
+  <div class="mail-ust">
+    <dl><dt>Kimden</dt><dd id="mail-kimden"></dd><dt>Kime</dt><dd id="mail-kime"></dd><dt>Konu</dt><dd id="mail-konu"></dd></dl>
+    <div class="mail-sekme" role="group" aria-label="Görünüm"><button data-mail-gorunum="mail" aria-pressed="true">Mail</button><button data-mail-gorunum="ek" aria-pressed="false">Ekteki fatura</button></div>
+  </div>
+  <iframe id="mail-cerceve" title="Mail önizlemesi"></iframe>
+  <div class="mail-alt"><button class="sade" id="mail-onceki">Önceki</button><span id="mail-sira"></span><button class="sade" id="mail-sonraki">Sonraki</button>
+    <span class="bosluk"></span><button class="sade" id="mail-kapat">Kapat</button><button class="birincil" id="mail-gonder">Gönder</button></div>
+</dialog>
+
 <dialog id="ayarlar">
   <div class="ayar-ust"><h2>Ayarlar</h2><button class="sade" id="a-kapat">Kapat</button></div>
   <div class="ayar-govde">
@@ -97,6 +107,9 @@
       <div class="alan"><label for="a-eposta">Gönderen adres</label><input id="a-eposta" type="email" autocomplete="off"></div>
       <div class="alan"><label for="a-eposta-sifre">Bu adresin şifresi <em id="a-eposta-kayitli" hidden>kayıtlı</em></label><input type="password" id="a-eposta-sifre" autocomplete="new-password"><small>Webmail'e girerken kullandığın şifre.</small></div>
       <div class="alan"><label for="a-eposta-sunucu">Mail sunucusu</label><input id="a-eposta-sunucu"></div>
+      <div class="alan"><label for="a-eposta-konu">Mailin konusu</label><input id="a-eposta-konu"></div>
+      <div class="alan"><label for="a-eposta-metin">Mailin metni</label><textarea id="a-eposta-metin" rows="5"></textarea><small>{ad} müşterinin adı, {siparis} sipariş numarası olur.</small></div>
+      <button id="a-mail-onizle" type="button">Maili Gör</button>
       <button id="a-mail-dene" disabled>Kendime Deneme Maili Gönder</button>
       <div id="a-mail-sonuc"></div>
     </section>

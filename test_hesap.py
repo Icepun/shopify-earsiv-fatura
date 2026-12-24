@@ -148,10 +148,19 @@ class Mail(unittest.TestCase):
 
     def test_mail_icerigi(self):
         m = eposta.fatura_maili(self.BELGE, "https://ornek.com/f", b"%PDF")
-        self.assertEqual((m["To"], m["Subject"]), ("ali@ornek.com", "1267 numaralı siparişinizin faturası"))
+        self.assertEqual((m["To"], m["Subject"]), ("ali@ornek.com", "1267 numaralı siparişinin faturası"))
         self.assertIn("1.584,99 TL", m.get_body(("plain",)).get_content())
         self.assertIn("Ali &lt;b&gt;", m.get_body(("html",)).get_content())
         self.assertEqual([e.get_filename() for e in m.iter_attachments()], ["MGL2026000000001.pdf"])
+        self.assertIn("Content-ID: <logo>", m.as_string())
+
+    def test_kendi_metni(self):
+        hazirla = lambda belge, metin: eposta.fatura_icerigi(belge, "x", "y", "Fatura\n{siparis}", metin)
+        i = hazirla(self.BELGE, "Selam {ad}!\n\nİkinci satır")
+        self.assertEqual(i["konu"], "Fatura 1267")
+        self.assertTrue(i["duz"].startswith("Selam Ali <b>!\n\nİkinci satır"))
+        adsiz = {**self.BELGE, "icerik": {"alici": {"eposta": "a@b.com"}}}
+        self.assertTrue(hazirla(adsiz, "Merhaba {ad},")["duz"].startswith("Merhaba,"))
 
     def test_adres_denetimi(self):
         self.assertTrue(eposta.adres_gecerli("a.b@c.com"))

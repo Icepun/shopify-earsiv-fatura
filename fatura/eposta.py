@@ -10,6 +10,7 @@ açıp yazdırarak üretir; ekrandaki kâğıtla PDF hep aynı kalır.
 
 from __future__ import annotations
 
+import base64
 import os
 import re
 import shutil
@@ -100,51 +101,98 @@ def _gonder(mesaj: EmailMessage) -> None:
         raise EpostaHatasi("Mail gönderilemedi. İnternetini ve mail sunucusunu kontrol et.")
 
 
-def deneme_gonder() -> str:
-    """Kullanıcının kendi adresine kısa bir deneme maili atar."""
-    adres = config.ayarlar().get("eposta_adresi", "")
-    mesaj = EmailMessage()
-    mesaj["To"] = adres
-    mesaj["Subject"] = "Magicland Fatura deneme maili"
-    mesaj.set_content("Mail ayarların çalışıyor. Faturalar müşterilere bu adresten gidecek.")
-    _gonder(mesaj)
-    return adres
+def _logo() -> bytes:
+    return (config.kaynak_klasoru() / "static" / "mail_logo.png").read_bytes()
 
 
-def fatura_maili(belge: dict, resmi_adres: str, pdf: bytes) -> EmailMessage:
+def logo_verisi() -> str:
+    """Önizleme çerçevesi dışarıdan resim yükleyemediği için logo gömülü verilir."""
+    return "data:image/png;base64," + base64.b64encode(_logo()).decode()
+
+
+def _doldur(sablon: str, ad: str, siparis: str) -> str:
+    """{ad} ve {siparis} yerlerini doldurur; ad yoksa "Merhaba ," kalmasın."""
+    if not ad:
+        sablon = sablon.replace(" {ad}", "").replace("{ad}", "")
+    return sablon.replace("{ad}", ad).replace("{siparis}", siparis).strip()
+
+
+def fatura_icerigi(belge: dict, resmi_adres: str, logo: str,
+                   konu: str = "", metin: str = "") -> dict:
+    """Mailin konusunu, düz metnini ve HTML'ini hazırlar.
+
+    Önizleme de gönderim de bunu kullanır; ekranda görülen neyse o gider.
+    HTML tablo düzeninde ve stilleri satır içinde: mail programlarının çoğu
+    (Outlook, Gmail) modern CSS'i ve <style> bloklarını yok sayıyor.
+    """
+    a = config.ayarlar()
     alici = belge["icerik"]["alici"]
-    ad = (alici.get("unvan") or f"{alici.get('ad', '')} {alici.get('soyad', '')}").strip()
+    # "Sen" diliyle yazıldığı için soyadı kullanılmıyor: "Merhaba Ayşe".
+    ad = (alici.get("unvan") or alici.get("ad") or alici.get("soyad") or "").strip()
     siparis = belge["siparis_no"].lstrip("#")
     tutar = f"{float(belge['tutar']):,.2f}".translate(str.maketrans(",.", ".,"))
-    satirlar = [
-        f"Merhaba {ad}," if ad else "Merhaba,",
-        f"{siparis} numaralı siparişinizin e-Arşiv faturası ekte. Bizi tercih ettiğiniz için teşekkür ederiz.",
-    ]
-    bilgiler = [("Fatura no", belge["belge_no"]), ("Tutar", f"{tutar} TL")]
+    konu = _doldur(konu or a.get("eposta_konu") or config.ALANLAR["eposta_konu"][1], ad, siparis)
+    metin = _doldur(metin or a.get("eposta_metin") or config.ALANLAR["eposta_metin"][1], ad, siparis)
+    bilgiler = [("Sipariş no", siparis), ("Fatura no", belge["belge_no"]), ("Tutar", f"{tutar} TL")]
+    site = config.SITE_ADRESI
 
+    paragraflar = "".join(
+        f'<p style="margin:0 0 14px">{escape(p).replace(chr(10), "<br>")}</p>'
+        for p in re.split(r"\n\s*\n", metin.replace("\r", "")) if p.strip()
+    )
+    satirlar = "".join(
+        f'<tr><td style="padding:9px 0;border-bottom:1px solid #e6e2f3;color:#645f7a">{b}</td>'
+        f'<td align="right" style="padding:9px 0;border-bottom:1px solid #e6e2f3;font-weight:600">{escape(d)}</td></tr>'
+        for b, d in bilgiler
+    )
+    html = f"""<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<meta name="color-scheme" content="light"><title>{escape(konu)}</title></head>
+<body style="margin:0;padding:0;background:#f3f0fb">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f0fb"><tr><td align="center" style="padding:28px 14px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:540px;background:#ffffff;border-radius:10px;font:16px/1.55 'Segoe UI',Arial,sans-serif;color:#141a33">
+<tr><td style="padding:30px 34px 6px"><img src="{logo}" width="210" alt="{escape(config.MAGAZA_ADI)}" style="display:block;border:0;width:210px;height:auto"></td></tr>
+<tr><td style="padding:18px 34px 4px">{paragraflar}</td></tr>
+<tr><td style="padding:4px 34px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:15px;color:#141a33">{satirlar}</table></td></tr>
+<tr><td style="padding:24px 34px 30px"><table role="presentation" cellpadding="0" cellspacing="0"><tr><td style="background:#6a45d1;border-radius:7px">
+<a href="{escape(resmi_adres)}" style="display:inline-block;padding:12px 22px;color:#ffffff;text-decoration:none;font-weight:600">Resmî faturayı görüntüle</a></td></tr></table></td></tr>
+</table>
+<p style="margin:18px 0 0;font:13px/1.5 'Segoe UI',Arial,sans-serif;color:#645f7a">Bir sorun olursa bu maili yanıtlayabilirsin.<br>
+<a href="{escape(site)}" style="color:#5a37bd">{escape(re.sub(r"^https?://", "", site))}</a></p>
+</td></tr></table></body></html>"""
+    duz = (
+        metin + "\n\n" + "\n".join(f"{b}: {d}" for b, d in bilgiler)
+        + f"\n\nResmî faturayı görüntüle: {resmi_adres}\n\n{config.MAGAZA_ADI}\n{site}\n"
+    )
+    return {"konu": re.sub(r"\s+", " ", konu), "duz": duz, "html": html}
+
+
+def fatura_maili(belge: dict, resmi_adres: str, pdf: bytes | None) -> EmailMessage:
+    icerik = fatura_icerigi(belge, resmi_adres, "cid:logo")
     mesaj = EmailMessage()
-    mesaj["To"] = alici["eposta"]
-    mesaj["Subject"] = f"{siparis} numaralı siparişinizin faturası"
-    mesaj.set_content(
-        "\n\n".join(satirlar) + "\n\n" + "\n".join(f"{b}: {d}" for b, d in bilgiler)
-        + f"\n\nResmî faturayı görüntüle: {resmi_adres}\n\n{config.MAGAZA_ADI}\n{config.SITE_ADRESI}\n"
+    mesaj["To"] = belge["icerik"]["alici"]["eposta"]
+    mesaj["Subject"] = icerik["konu"]
+    mesaj.set_content(icerik["duz"])
+    mesaj.add_alternative(icerik["html"], subtype="html")
+    # Logo mailin içinde gider; uzaktan yüklenen resimleri çoğu program engelliyor.
+    mesaj.get_payload()[1].add_related(
+        _logo(), maintype="image", subtype="png", cid="<logo>",
     )
-    mesaj.add_alternative(
-        '<div style="font:15px/1.55 Segoe UI,Arial,sans-serif;color:#1b2423;max-width:520px">'
-        + "".join(f"<p>{escape(s)}</p>" for s in satirlar)
-        + '<table style="border-collapse:collapse;margin:18px 0">'
-        + "".join(f'<tr><td style="padding:3px 22px 3px 0;color:#5d6866">{b}</td>'
-                  f"<td><b>{escape(d)}</b></td></tr>" for b, d in bilgiler)
-        + f'</table><p><a href="{escape(resmi_adres)}" style="display:inline-block;padding:11px 18px;'
-        'background:#0b6b62;color:#fff;border-radius:6px;text-decoration:none;font-weight:600">'
-        "Resmî faturayı görüntüle</a></p>"
-        f'<p style="color:#5d6866">{escape(config.MAGAZA_ADI)}<br>'
-        f'<a href="{escape(config.SITE_ADRESI)}" style="color:#0b6b62">{escape(config.SITE_ADRESI)}</a></p></div>',
-        subtype="html",
-    )
-    mesaj.add_attachment(pdf, maintype="application", subtype="pdf",
-                         filename=f"{belge['belge_no']}.pdf")
+    if pdf:
+        mesaj.add_attachment(pdf, maintype="application", subtype="pdf",
+                             filename=f"{belge['belge_no']}.pdf")
     return mesaj
+
+
+def deneme_gonder(belge: dict, resmi_adres: str, sayfa: str) -> str:
+    """Müşteriye gidecek mailin aynısını kullanıcının kendi adresine atar."""
+    adres = config.ayarlar().get("eposta_adresi", "")
+    if not hazir_mi():
+        raise EpostaHatasi("Ayarlar'da e-posta adresi ve şifresi eksik.")
+    mesaj = fatura_maili(belge, resmi_adres, pdf_uret(sayfa, belge["belge_no"]) if sayfa else None)
+    mesaj.replace_header("To", adres)
+    mesaj.replace_header("Subject", "Deneme: " + mesaj["Subject"])
+    _gonder(mesaj)
+    return adres
 
 
 def faturayi_gonder(belge: dict, resmi_adres: str, sayfa: str) -> None:
