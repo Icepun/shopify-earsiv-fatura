@@ -19,7 +19,7 @@ from pydantic import BaseModel
 
 from . import config, depo, eposta, gunluk, shopify_api, ubl
 from . import guncelleme as guncelleme_modulu
-from .donustur import Fatura, siparisi_faturaya_cevir
+from .donustur import Fatura, para, siparisi_faturaya_cevir
 from .guncelleme import guncelleme_kontrol
 from .gunluk import kayit
 from .shopify_api import ODENMIS, Shopify, ShopifyHatasi
@@ -205,7 +205,7 @@ def ayarlar() -> dict:
         "magaza": config.SHOPIFY_STORE,
         "test_modu": config.GIB_TEST_MODU,
         "kdv_orani": config.KDV_ORANI,
-        "kargoyu_dagit": config.KARGOYU_DAGIT,
+        "kargo_ayri": config.KARGO_AYRI,
         "baslangic_tarihi": config.BASLANGIC_TARIHI,
         "eksik_ayarlar": config.eksik_ayarlar(),
         "surum": config.SURUM,
@@ -664,6 +664,65 @@ def faturayi_geri_al(istek: IsaretIstegi) -> dict:
     return {"geri_alinan": geri_alinan, "hatalar": hatalar}
 
 
+def _iade_durumu(siparis: dict) -> str:
+    """Siparişin iptal/iade halinin özeti; değişirse yeniden uyarılır."""
+    return "{}|{}|{}".format(
+        "iptal" if siparis.get("cancelledAt") else "",
+        siparis.get("displayFinancialStatus") or "",
+        para(siparis.get("totalRefundedSet")),
+    )
+
+
+@uygulama.get("/api/iadeler")
+def iadeler() -> dict:
+    """Faturası kesilmiş ama sonradan iptal ya da iade edilmiş siparişler.
+
+    Kesilirken zaten iadeliyse fatura kalan tutardan kesilmiştir; tutar hâlâ
+    aynıysa uyarılmaz.
+    """
+    try:
+        siparisler = Shopify().iptal_ve_iadeler()
+    except ShopifyHatasi as hata:
+        raise HTTPException(400, str(hata))
+    kayitlar = depo.kayitlari_getir([s["id"] for s in siparisler])
+    sonuc = []
+    for siparis in siparisler:
+        belge = depo.belge_getir((kayitlar.get(siparis["id"]) or {}).get("belge_no") or "")
+        if not belge or belge["durum"] != "yuklendi":
+            continue
+        durum = _iade_durumu(siparis)
+        kalan = para(siparis.get("currentTotalPriceSet"))
+        if belge["iade_durumu"] == durum:
+            continue
+        if not siparis.get("cancelledAt") and kalan >= para(belge["tutar"]) - para("0.05"):
+            continue
+        sonuc.append({
+            "siparis_id": siparis["id"], "siparis_no": siparis["name"],
+            "belge_no": belge["belge_no"], "tutar": belge["tutar"],
+            "fatura_tarihi": belge["fatura_tarihi"],
+            "alici": ((belge["icerik"] or {}).get("alici") or {}),
+            "iptal": bool(siparis.get("cancelledAt")),
+            "iade_tutari": f"{para(siparis.get('totalRefundedSet')):.2f}",
+            "kismi": siparis.get("displayFinancialStatus") == "PARTIALLY_REFUNDED",
+            "kargolandi": siparis.get("displayFulfillmentStatus") in (
+                "FULFILLED", "PARTIALLY_FULFILLED"),
+            "iade_durumu": durum,
+        })
+    return {"iadeler": sonuc}
+
+
+class IadeIstegi(BaseModel):
+    belge_no: str
+    iade_durumu: str
+
+
+@uygulama.post("/api/iade-kapat")
+def iade_kapat(istek: IadeIstegi) -> dict:
+    depo.iadeyi_kapat(istek.belge_no, istek.iade_durumu)
+    kayit.info("iade kapatildi: %s", istek.belge_no)
+    return {"tamam": True}
+
+
 @uygulama.post("/api/gizle")
 def gizle(istek: IsaretIstegi) -> dict:
     """Seçilen siparişleri listeden kalıcı olarak çıkarır (deneme siparişleri).
@@ -770,7 +829,8 @@ def gecmisi_tamamla(istek: TamamlaIstegi) -> dict:
         siparis = ham.get(belge["siparis_id"])
         if not siparis:
             continue
-        icerik = _fatura_sozlugu(siparisi_faturaya_cevir(siparis))
+        # O faturalarda kargo ürün satırlarına dağıtılmıştı.
+        icerik = _fatura_sozlugu(siparisi_faturaya_cevir(siparis, kargo_ayri=False))
         if icerik["toplam"] != belge["tutar"]:
             continue
         icerik.update(internet={}, eksikler=[], uyarilar=[], yeniden=True)

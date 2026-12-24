@@ -318,8 +318,10 @@ def _alici_cikar(siparis: dict) -> tuple[Alici, list[str]]:
     return alici, uyarilar
 
 
-def _kalemleri_cikar(siparis: dict, kdv_orani: int) -> tuple[list[Kalem], list[str]]:
-    """Satır kalemlerini, kargoyu dağıtarak KDV hariç/dahil olarak ayrıştırır."""
+def _kalemleri_cikar(
+    siparis: dict, kdv_orani: int, kargo_ayri: bool
+) -> tuple[list[Kalem], list[str]]:
+    """Satır kalemlerini ve kargoyu KDV hariç/dahil olarak ayrıştırır."""
     uyarilar: list[str] = []
     oran = Decimal(kdv_orani) / Decimal(100)
     bolen = Decimal(1) + oran
@@ -347,12 +349,12 @@ def _kalemleri_cikar(siparis: dict, kdv_orani: int) -> tuple[list[Kalem], list[s
     if not ham:
         return [], ["Faturalanacak satır kalemi yok."]
 
-    # 2) Net kargo bedelini satırlara tutar oranında dağıt.
+    # 2) Net kargo bedeli: ayrı satır ya da satırlara tutar oranında dağıtılır.
     kargo = SIFIR
     for kargo_satiri in siparis.get("shippingLines", {}).get("nodes", []):
         kargo += para(kargo_satiri.get("discountedPriceSet"))
 
-    if kargo > SIFIR and config.KARGOYU_DAGIT:
+    if kargo > SIFIR and not kargo_ayri:
         urun_toplami = sum((t for _, _, t in ham), SIFIR)
         kalan = kargo
         dagitilmis = []
@@ -443,12 +445,16 @@ def _internet_satisi(siparis: dict) -> tuple[InternetSatisi, list[str]]:
     return bilgi, uyarilar
 
 
-def siparisi_faturaya_cevir(siparis: dict, kdv_orani: int | None = None) -> Fatura:
+def siparisi_faturaya_cevir(
+    siparis: dict, kdv_orani: int | None = None, kargo_ayri: bool | None = None
+) -> Fatura:
     """Shopify sipariş sözlüğünü onaya hazır bir Fatura nesnesine çevirir."""
     kdv_orani = kdv_orani if kdv_orani is not None else config.KDV_ORANI
 
     alici, alici_uyari = _alici_cikar(siparis)
-    kalemler, kalem_uyari = _kalemleri_cikar(siparis, kdv_orani)
+    kalemler, kalem_uyari = _kalemleri_cikar(
+        siparis, kdv_orani, config.KARGO_AYRI if kargo_ayri is None else kargo_ayri
+    )
 
     internet, internet_uyari = _internet_satisi(siparis)
 

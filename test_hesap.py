@@ -41,7 +41,7 @@ def siparis(kalemler, toplam, kargo="0", **ek):
 
 class Hesap(unittest.TestCase):
     def setUp(self):
-        for ad, deger in {"KDV_ORANI": 20, "KARGOYU_DAGIT": True, "SITE_ADRESI": "https://ornek.com",
+        for ad, deger in {"KDV_ORANI": 20, "KARGO_AYRI": True, "SITE_ADRESI": "https://ornek.com",
                           "KARGO_UNVAN": "", "KARGO_VKN": ""}.items():
             yama = mock.patch.object(config, ad, deger)
             yama.start()
@@ -59,14 +59,20 @@ class Hesap(unittest.TestCase):
         self.tutarli(f)
         self.assertEqual(f.toplam, Decimal("584.99"))
         self.assertEqual(f.kdv, Decimal("97.50"))
+        self.assertEqual([(k.ad, k.dahil) for k in f.kalemler][-1], ("Kargo Bedeli", Decimal("90.00")))
+
+    def test_kargo_istenirse_dagitilir(self):
+        f = siparisi_faturaya_cevir(siparis([("A", 1, 1, "120", "0")], "210", "90"), kargo_ayri=False)
+        self.tutarli(f)
+        self.assertEqual([k.ad for k in f.kalemler], ["A"])
 
     def test_kismi_iade(self):
         self.tutarli(siparisi_faturaya_cevir(siparis([("A", 3, 2, "300.00", "0")], "200.00")))
 
     def test_bedelsiz_urunde_kargo_bir_kez_yazilir(self):
-        f = siparisi_faturaya_cevir(siparis(
-            [("A", 1, 1, "100", "100"), ("B", 1, 1, "50", "50")], "90.00", "90.00"))
-        self.tutarli(f)
+        for ayri in (True, False):
+            self.tutarli(siparisi_faturaya_cevir(siparis(
+                [("A", 1, 1, "100", "100"), ("B", 1, 1, "50", "50")], "90.00", "90.00"), kargo_ayri=ayri))
 
     def test_gece_siparisi_turkiye_gunune_yazilir(self):
         f = siparisi_faturaya_cevir(siparis([("A", 1, 1, "120", "0")], "120"))

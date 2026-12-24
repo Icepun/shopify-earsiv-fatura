@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS belgeler (
     icerik         TEXT,                  -- faturanın tamamı (JSON), ekranda göstermek için
     xml            TEXT,                  -- portala yüklenen dosyanın kendisi
     mail_zamani    TEXT,                  -- müşteriye mail gittiyse ne zaman
+    iade_durumu    TEXT,                  -- iadesi kapatıldıysa siparişin o anki hali
     olusturma      TEXT NOT NULL,
     guncelleme     TEXT NOT NULL
 );
@@ -154,7 +155,7 @@ def hazirla() -> None:
         if "belge_no" not in sutunlar:
             baglan.execute("ALTER TABLE faturalar ADD COLUMN belge_no TEXT")
         sutunlar = {s[1] for s in baglan.execute("PRAGMA table_info(belgeler)")}
-        for ad in ("icerik", "xml", "mail_zamani"):
+        for ad in ("icerik", "xml", "mail_zamani", "iade_durumu"):
             if ad not in sutunlar:
                 baglan.execute(f"ALTER TABLE belgeler ADD COLUMN {ad} TEXT")
         _eskiyi_tasi(baglan)
@@ -459,7 +460,7 @@ def belgeler() -> list[dict]:
     with baglanti() as baglan:
         satirlar = baglan.execute(
             "SELECT belge_no, siparis_id, siparis_no, ettn, tutar, fatura_tarihi, "
-            "durum, icerik, mail_zamani, olusturma FROM belgeler ORDER BY olusturma DESC, belge_no DESC"
+            "durum, icerik, mail_zamani, iade_durumu, olusturma FROM belgeler ORDER BY olusturma DESC, belge_no DESC"
         ).fetchall()
     return [_belge_sozlugu(satir) for satir in satirlar]
 
@@ -469,6 +470,15 @@ def mail_gitti(belge_no: str) -> None:
         baglan.execute(
             "UPDATE belgeler SET mail_zamani = ? WHERE belge_no = ?",
             (_simdi(), belge_no),
+        )
+
+
+def iadeyi_kapat(belge_no: str, iade_durumu: str) -> None:
+    """İadenin belgesi alındı; sipariş aynı halde kaldıkça bir daha uyarılmaz."""
+    with baglanti() as baglan:
+        baglan.execute(
+            "UPDATE belgeler SET iade_durumu = ?, guncelleme = ? WHERE belge_no = ?",
+            (iade_durumu, _simdi(), belge_no),
         )
 
 

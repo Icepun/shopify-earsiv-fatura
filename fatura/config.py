@@ -25,7 +25,7 @@ from dotenv import dotenv_values
 
 KOK = Path(__file__).resolve().parent.parent
 
-SURUM = "1.8.0"
+SURUM = "1.9.0"
 UYGULAMA_ADI = "Magicland Fatura"
 MAGAZA_ADI = "Magicland 3D"
 GITHUB_DEPO = "Icepun/shopify-earsiv-fatura"
@@ -51,7 +51,9 @@ ALANLAR: dict[str, tuple[str, object]] = {
     "gib_sifre":               ("GIB_SIFRE", ""),
     "gib_test_modu":           ("GIB_TEST_MODU", True),
     "kdv_orani":               ("KDV_ORANI", 20),
-    "kargoyu_dagit":           ("KARGOYU_DAGIT", True),
+    # 1.9.0'a kadar kargo ürün satırlarına dağıtılıyordu ("kargoyu_dagit").
+    # Ad bilerek değişti: eski kurulumlar da yeni düzene geçsin.
+    "kargo_ayri":              ("KARGO_AYRI", True),
     "fatura_notu":             ("FATURA_NOTU", ""),
     "baslangic_tarihi":        ("BASLANGIC_TARIHI", ""),
     # İnternet satışı bilgileri: faturaya yazılması zorunlu (509 sayılı tebliğ,
@@ -366,7 +368,7 @@ def _globalleri_tazele() -> None:
     g["GIB_SIFRE"] = a.get("gib_sifre", "")
     g["GIB_TEST_MODU"] = bool(a.get("gib_test_modu", True))
     g["KDV_ORANI"] = int(a.get("kdv_orani", 20))
-    g["KARGOYU_DAGIT"] = bool(a.get("kargoyu_dagit", True))
+    g["KARGO_AYRI"] = bool(a.get("kargo_ayri", True))
     g["FATURA_NOTU"] = a.get("fatura_notu", "")
     g["BASLANGIC_TARIHI"] = a.get("baslangic_tarihi", "")
     g["SITE_ADRESI"] = a.get("site_adresi", "")

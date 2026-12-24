@@ -9,9 +9,9 @@ const NIHAI_TUKETICI = "11111111111";
 
 const durum = {
   sekme: "siparisler",
-  siparisler: [], bekleyenler: [], kesilenler: null,
+  siparisler: [], bekleyenler: [], iadeler: [], kesilenler: null,
   gizliler: false, gizliToplam: 0,
-  secili: new Set(), acik: null, acikBelge: null, teslim: null,
+  secili: new Set(), acik: null, acikBelge: null, teslim: null, iadeAcik: false,
   duzeltmeler: {}, duzenleniyor: false,
   ay: "", satici: {}, ilkYukleme: true, sonYenileme: 0,
 };
@@ -144,6 +144,7 @@ async function yenile() {
     const [veri] = await Promise.all([
       cagir("/api/siparisler?tetikleyici=paid" + (durum.gizliler ? "&gizliler=true" : "")),
       bekleyenleriYukle(),
+      iadeleriYukle(),
     ]);
     siparisleriAl(veri);
   } catch (h) {
@@ -219,7 +220,7 @@ function siparisSatiri(f) {
     kalemsiz(f) && '<span class="etiket kotu">Faturalanacak tutar yok</span>',
     f.kismi_iade && '<span class="etiket">Kısmi iade</span>',
   ].filter(Boolean).join("");
-  return `<div class="satir" data-siparis="${id}" tabindex="0" aria-current="${durum.acik === f.siparis_id && !durum.teslim}">
+  return `<div class="satir" data-siparis="${id}" tabindex="0" aria-current="${durum.acik === f.siparis_id && !durum.teslim && !durum.iadeAcik}">
     <input type="checkbox" data-sec="${id}" aria-label="${kacis(f.siparis_no)} seç" ${durum.secili.has(f.siparis_id) && kesilebilir(f) ? "checked" : ""} ${kesilebilir(f) ? "" : "disabled"}>
     <div class="kim"><span>${kacis(f.siparis_no)}</span>${kacis(aliciAdi(alici(f)) || "İsimsiz")}</div>
     <div class="tutar">${para(f.toplam)}</div>
@@ -242,8 +243,8 @@ function isaretle(liste, tur, id) {
   document.querySelectorAll(`${liste} .satir`).forEach((s) => s.setAttribute("aria-current", s.dataset[tur] === id));
 }
 function siparisiAc(id) {
-  if (durum.acik === id && !durum.teslim) return;
-  Object.assign(durum, { acik: id, teslim: null, duzenleniyor: false });
+  if (durum.acik === id && !durum.teslim && !durum.iadeAcik) return;
+  Object.assign(durum, { acik: id, teslim: null, iadeAcik: false, duzenleniyor: false });
   isaretle("#liste-siparis", "siparis", id);
   masayiCiz(true);
 }
@@ -324,6 +325,12 @@ function aliciFormu(a, e) {
     <button>Tamam</button></form>`;
 }
 
+// Müşteri ürünü geri gönderirken doldurup imzalar; gider pusulası yerine geçer.
+const IADE_BOLUMU = `<div class="iade-bolumu"><p><b>İade bölümü.</b> İade ederken doldurup imzalayın ve ürünle birlikte gönderin.</p>
+  <table><thead><tr><th>İade edilen ürün</th><th>Miktar</th><th>Birim fiyat</th><th>Tutar</th></tr></thead>
+    <tbody><tr><td></td><td></td><td></td><td></td></tr></tbody></table>
+  <table><tbody><tr><td>İade edenin adı soyadı:</td><td>Adresi:</td><td>İmzası:</td></tr></tbody></table></div>`;
+
 function kagit(f, { faturaNo = "", tarih = f.tarih, damga = null, ettn = "", dipnot = "", canli = false } = {}) {
   const s = durum.satici, a = canli ? alici(f) : f.alici, e = canli ? eksikler(f) : [], i = f.internet || {};
   const sirket = (s.unvan || `${s.ad || ""} ${s.soyad || ""}`).trim();
@@ -358,6 +365,7 @@ function kagit(f, { faturaNo = "", tarih = f.tarih, damga = null, ettn = "", dip
       <div class="son"><span>Ödenecek</span><span>${para(f.toplam)}</span></div></div>
     ${internet.length ? `<div class="notlar">Bu satış internet üzerinden yapılmıştır.
       <dl>${internet.map(([b, d]) => `<dt>${b}</dt><dd>${kacis(d)}</dd>`).join("")}</dl></div>` : ""}
+    ${canli ? "" : IADE_BOLUMU}
     <div class="dipnot">${ettn ? `ETTN: ${kacis(ettn)}<br>` : ""}${kacis(dipnot)}</div></article>`;
 }
 
@@ -373,6 +381,7 @@ const masaBos = (baslik, metin = "") => `<div class="masa-bos"><strong>${baslik}
 function masayiCiz(animasyon = false) {
   $("#araclar").innerHTML = "";
   if (durum.sekme === "kesilenler") { belgeMasasi(animasyon); return; }
+  if (durum.iadeAcik && durum.iadeler.length) { iadeMasasi(animasyon); return; }
   if (durum.teslim && durum.bekleyenler.length) { teslimMasasi(animasyon); return; }
   const f = durum.siparisler.find((x) => x.siparis_id === durum.acik);
   if (!f) {
@@ -454,6 +463,7 @@ $("#hazirla").addEventListener("click", async () => {
     bitenler.forEach((id) => { durum.secili.delete(id); delete durum.duzeltmeler[id]; });
     durum.kesilenler = null;
     await bekleyenleriYukle();
+    durum.iadeAcik = false;
     teslimiAc(bitenler);
     oldu = true;
   } catch (h) { mesaj(h.message, "hata"); }
@@ -474,6 +484,7 @@ function teslimiAc(idler) {
   durum.teslim = { secili: new Set(idler || durum.bekleyenler.map((b) => b.siparis_id)), adim: 0, mail: true };
 }
 $("#bekleyen").addEventListener("click", () => {
+  durum.iadeAcik = false;
   teslimiAc();
   durum.duzenleniyor = false;
   isaretle("#liste-siparis", "siparis", null);
@@ -584,6 +595,56 @@ async function topluIs(yol, idler, sayac, bitince, mailNolari = []) {
   mail?.hatalar.forEach((h) => mesaj(h, "hata"));
 }
 
+// ─── iptal ve iade ───────────────────────────────────────────────
+
+async function iadeleriYukle() {
+  durum.iadeler = (await cagir("/api/iadeler")).iadeler;
+  const n = durum.iadeler.length;
+  $("#iade").hidden = !n;
+  $("#iade-baslik").textContent = n === 1
+    ? `${durum.iadeler[0].siparis_no} faturası kesildikten sonra ${durum.iadeler[0].iptal ? "iptal" : "iade"} edildi`
+    : `${n} sipariş faturası kesildikten sonra iptal ya da iade edildi`;
+}
+$("#iade").addEventListener("click", () => {
+  Object.assign(durum, { iadeAcik: true, teslim: null, duzenleniyor: false });
+  isaretle("#liste-siparis", "siparis", null);
+  masayiCiz(true);
+});
+
+function iadeMasasi(animasyon) {
+  masayaKoy(`<article class="kagit teslim">${durum.iadeler.map((i) => `
+    <section class="iade-kart"><h2>${kacis(i.siparis_no)} ${i.iptal ? "iptal edildi" : i.kismi ? "kısmen iade edildi" : "iade edildi"}</h2>
+      ${kacis(aliciAdi(i.alici))}<br>Fatura: ${kacis(i.belge_no)}, ${para(i.tutar)}<br>Müşteriye iade edilen: ${para(i.iade_tutari)}
+      <div class="yol"><h3>Ürün müşteriye hiç gitmediyse</h3>
+        <p>e-Faturam'da <b>Giden Fatura</b> listesinden bu faturayı seçip iptal et, sonra buraya dön.${i.kismi ? " Sipariş, kalan tutarla yeniden kesilecekler listesine gelir." : ""} Portal süre geçti derse mali müşavirine sor.</p>
+        <button data-iade="portal">e-Faturam'ı Aç</button>
+        <button data-iade="iptal" data-no="${kacis(i.belge_no)}">Portalda İptal Ettim</button></div>
+      <div class="yol"><h3>Ürün müşteriden geri geldiyse</h3>
+        <p>Faturayı iptal etme. Müşteri faturadaki iade bölümünü doldurup imzalar ve ürünle gönderir. Bu belgeyi sakla, mali müşavirine ver.</p>
+        <button data-iade="belge" data-no="${kacis(i.belge_no)}">İmzalı Belgeyi Aldım</button></div>
+    </section>`).join("")}</article>`, animasyon);
+}
+
+$("#yuzey").addEventListener("click", async (o) => {
+  const is = o.target.dataset.iade, i = durum.iadeler.find((x) => x.belge_no === o.target.dataset.no);
+  if (!is) return;
+  try {
+    if (is === "portal") { await cagir("/api/tarayicida-ac", { sayfa: "portal" }); return; }
+    if (is === "iptal") {
+      if (!await onay("Fatura portalda iptal edildi mi?",
+        `${i.belge_no} uygulamada da iptal sayılacak. Portalda duruyorsa önce oradan iptal et.`, "Evet, İptal Ettim")) return;
+      const v = await cagir("/api/faturayi-geri-al", { siparis_idler: [i.siparis_id] });
+      if (v.hatalar.length) throw new Error(v.hatalar[0]);
+      mesaj(`${i.belge_no} iptal edildi olarak kaydedildi.`);
+    } else {
+      await cagir("/api/iade-kapat", { belge_no: i.belge_no, iade_durumu: i.iade_durumu });
+      mesaj(`${i.siparis_no} iadesi kapatıldı.`);
+    }
+    Object.assign(durum, { kesilenler: null, iadeAcik: false });
+    await yenile();
+  } catch (h) { mesaj(h.message, "hata"); }
+});
+
 // ─── kesilenler ──────────────────────────────────────────────────
 
 const AYLAR = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
@@ -645,7 +706,7 @@ function kesilenleriCiz() {
   const ara = $("#ara-kesilen").value.trim().toLocaleLowerCase("tr");
   const liste = durum.kesilenler.filter((b) => (!durum.ay || belgeGunu(b).startsWith(durum.ay))
     && aramayaUyar([b.belge_no, b.siparis_no, b.icerik ? aliciAdi(b.icerik.alici) : "", b.ettn].join(" "), ara));
-  const mailYazisi = (b) => b.mail_zamani && gecerli(b) ? ", mail gitti" : "";
+  const mailYazisi = (b) => gecerli(b) ? (b.mail_zamani ? ", mail gitti" : "") + (b.iade_durumu ? ", iade edildi" : "") : "";
   const DURUM_YAZISI = { iptal: ", geri alındı", uretildi: ", yüklenmeyi bekliyor" };
   $("#liste-kesilen").innerHTML = liste.map((b) => `
     <div class="satir tek ${gecerli(b) ? "" : "iptal"}" data-belge="${kacis(b.belge_no)}" tabindex="0" aria-current="${b.belge_no === durum.acikBelge}">
@@ -685,7 +746,7 @@ function belgeMasasi(animasyon) {
       ? "Bu faturanın ayrıntısı kayıtlı değil. Resmî faturadan bakabilirsin." : "Bu fatura geri alındı."));
     return;
   }
-  const damga = { yuklendi: "Kesildi", iptal: "Geri alındı" }[b.durum];
+  const damga = b.durum === "yuklendi" && b.iade_durumu ? "İade edildi" : { yuklendi: "Kesildi", iptal: "Geri alındı" }[b.durum];
   masayaKoy(kagit(b.icerik, {
     faturaNo: b.belge_no, tarih: isoTr(belgeGunu(b)), ettn: b.ettn, damga: damga && { metin: damga, yeni: animasyon },
     dipnot: (b.icerik.yeniden ? "Sipariş bilgilerinden yeniden oluşturuldu." : "Bilgi amaçlı görünüm.") + " Geçerli olan resmî faturadır.",
@@ -742,7 +803,7 @@ $("#yenile").addEventListener("click", async () => {
 });
 // Uygulama açık unutulduysa pencereye dönünce liste kendiliğinden tazelenir.
 addEventListener("focus", () => {
-  if (!durum.ilkYukleme && !durum.duzenleniyor && !durum.teslim && !durum.hazirlaniyor
+  if (!durum.ilkYukleme && !durum.duzenleniyor && !durum.teslim && !durum.iadeAcik && !durum.hazirlaniyor
     && !document.querySelector("dialog[open]") && Date.now() - durum.sonYenileme > 10 * 60 * 1000) yenile();
 });
 
@@ -765,7 +826,7 @@ async function ayarlariYukle() {
   yuklenenSira = String(d.fatura_sira ?? 0);
   $("#a-sira").value = yuklenenSira;
   $("#a-kdv").value = a.kdv_orani;
-  $("#a-kargo").checked = a.kargoyu_dagit;
+  $("#a-kargo").checked = a.kargo_ayri;
   $("#a-gizli-kayitli").hidden = !a.dolu_gizliler.shopify_gizli_anahtar;
   $("#a-eposta-kayitli").hidden = !a.dolu_gizliler.eposta_sifre;
   Object.assign(durum, { satici: a.satici, surum: a.surum, mailHazir: a.mail_hazir });
@@ -775,7 +836,7 @@ async function ayarlariYukle() {
   return a;
 }
 function ayarFormu() {
-  const g = { shopify_gizli_anahtar: $("#a-gizli").value, eposta_sifre: $("#a-eposta-sifre").value, kdv_orani: $("#a-kdv").value, kargoyu_dagit: $("#a-kargo").checked };
+  const g = { shopify_gizli_anahtar: $("#a-gizli").value, eposta_sifre: $("#a-eposta-sifre").value, kdv_orani: $("#a-kdv").value, kargo_ayri: $("#a-kargo").checked };
   for (const [id, ad] of Object.entries(AYAR)) g[ad] = $("#" + id).value;
   if ($("#a-sira").value.trim() !== yuklenenSira) g.fatura_sira = $("#a-sira").value;
   return g;

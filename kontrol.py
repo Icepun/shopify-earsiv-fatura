@@ -46,7 +46,7 @@ def main() -> int:
     print(f"  {BILGI} Veritabanı : {config.VERITABANI.name}")
     print(f"  {BILGI} KDV        : %{config.KDV_ORANI}")
     print(f"  {BILGI} Kargo      : "
-          f"{'ürün satırlarına dağıtılıyor' if config.KARGOYU_DAGIT else 'ayrı satır'}")
+          f"{'ayrı satır' if config.KARGO_AYRI else 'ürün satırlarına dağıtılıyor'}")
 
     baslik("2) Shopify bağlantısı")
     siparisler = []

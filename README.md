@@ -137,7 +137,7 @@ listeye düşmez.
 | Değişken | Varsayılan | Açıklama |
 |---|---|---|
 | `KDV_ORANI` | `20` | Uygulanacak KDV yüzdesi |
-| `KARGOYU_DAGIT` | `true` | `true`: kargo bedeli ürün satırlarına dağıtılır (ayrı satır görünmez). `false`: "Kargo Bedeli" ayrı satır olur |
+| `KARGO_AYRI` | `true` | `true`: "Kargo Bedeli" ayrı satır olur. `false`: kargo bedeli ürün satırlarına dağıtılır |
 | `FATURA_NOTU` | boş | Her faturanın not alanına eklenir (IBAN vb.) |
 | `BASLANGIC_TARIHI` | boş | Panelde tarih aralığının varsayılan başlangıcı (YYYY-AA-GG). Boş = filtre yok |
 | `GIB_TEST_MODU` | `true` | `true` iken GİB **test** ortamına gider, resmî fatura kesilmez |

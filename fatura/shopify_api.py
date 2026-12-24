@@ -61,6 +61,19 @@ query Secililer($idler: [ID!]!) {{
 }}
 """
 
+IPTAL_IADE_SORGUSU = """
+query IptalVeIadeler($sorgu: String!) {
+  orders(first: 100, query: $sorgu, sortKey: UPDATED_AT, reverse: true) {
+    nodes {
+      id name cancelledAt displayFinancialStatus displayFulfillmentStatus
+      currentTotalPriceSet { shopMoney { amount } }
+      totalReceivedSet { shopMoney { amount } }
+      totalRefundedSet { shopMoney { amount } }
+    }
+  }
+}
+"""
+
 # Faturalanabilir ödeme durumları. Kısmi iadeliler de listelenir: kalan
 # miktar üzerinden faturalanırlar (bkz. donustur._kalemleri_cikar).
 ODENMIS = ("PAID", "PARTIALLY_REFUNDED")
@@ -357,6 +370,14 @@ class Shopify:
         hatalar = sonuc.get("tagsRemove", {}).get("userErrors", [])
         if hatalar:
             raise ShopifyHatasi(f"Etiket kaldırılamadı: {hatalar}")
+
+    def iptal_ve_iadeler(self) -> list[dict]:
+        """Faturası kesildikten sonra iptal ya da iade edilmiş olabilecek siparişler."""
+        veri = self._cagir(IPTAL_IADE_SORGUSU, {
+            "sorgu": f"tag:{config.ETIKET} AND (status:cancelled OR "
+                     "financial_status:refunded OR financial_status:partially_refunded)",
+        })
+        return veri.get("orders", {}).get("nodes", [])
 
     def siparis_ara(self, numara: str) -> dict | None:
         """Sipariş numarasıyla tek sipariş getirir ('#1077' ya da '1077').

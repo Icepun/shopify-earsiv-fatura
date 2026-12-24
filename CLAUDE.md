@@ -205,8 +205,10 @@ malHizmetTutari x kdvOrani = kdvTutari
 toplam matrah + toplam KDV = odenecekTutar
 ```
 
-Kargo, kullanıcının kararıyla **ayrı satır değil** — net tutarı ürün satırlarına
-tutar oranında dağıtılır, artık son satıra yazılır (`KARGOYU_DAGIT=true`).
+Kargo 1.9.0'dan beri kullanıcının kararıyla **ayrı satır** ("Kargo Bedeli",
+ürünlerle aynı KDV oranı; `KARGO_AYRI`). Önceki bütün faturalarda ürün
+satırlarına tutar oranında dağıtılmıştı; `/api/gecmis/tamamla` bu yüzden eski
+yöntemi kullanır.
 Fatura toplamı ile tahsilat arasındaki kuruş farkı gizlenmez, `Fatura.sapma`
 olarak panele "sapma" rozetiyle taşınır.
 
@@ -330,8 +332,20 @@ faturalarında bunları tek bir `cbc:Note` içinde yazıyor (INT2026000000644);
 
 - Kargo firması takip bağlantısından tanınır (`donustur.KARGO_FIRMALARI`);
   Shopify'da firma adı "Other" geliyor. Gönderilerin neredeyse hepsi hepsiJET.
-- **İade bölümü** faturanın görünüm şablonundan gelir. Bizim yüklediğimiz
-  faturalarda çıkıp çıkmadığı doğrulanmadı; ilk 1.7.0 taslağında bak.
+- **İade bölümü** resmî faturada görünüm şablonundan gelir; bizim
+  yüklediğimiz faturalarda çıkıp çıkmadığı doğrulanmadı, ilk 1.7.0+ taslağında
+  bak. Müşteriye giden PDF'te her durumda var (`IADE_BOLUMU`).
+
+## İptal ve iade (1.9.0)
+
+`/api/iadeler`: `faturalandi` etiketli olup sonradan iptal ya da iade edilen
+siparişler; Siparişler ekranının başında kutu olarak çıkar, iki yol gösterir:
+
+- **Ürün hiç gitmediyse** fatura portalda iptal edilir, sonra uygulamada geri
+  alınır. Süreyi kaynaklar 7 ya da 8 gün diyor; kesin konuşma.
+- **Ürün geri geldiyse** fatura iptal edilmez. Müşterinin doldurup imzaladığı
+  iade bölümü gider pusulası yerine geçer (509, IV.2.4.5). `iade_durumu`
+  siparişin o anki halini saklar; yeni bir iade olursa yeniden uyarır.
 
 ## Müşteriye fatura maili
 
@@ -376,11 +390,10 @@ mail gider.
   kesilirse kayabilir; isim bazlı doğrulama eklenebilir.
 - (GİB akışı) İmzalanmış faturaların PDF'ini indirme yok
   (`gib.indirme_linki` hazır).
-- **İade/iptal:** kısmi iadeli siparişler artık listeye düşüyor (1.6.0) ve
-  `currentQuantity` ile orantılanıyor; tutar üzerinden yapılan iadeler
-  kalemlere yansımadığı için "tutar tutmuyor" rozetiyle gelir ve
-  kendiliğinden seçilmez. **Faturalandıktan sonra** iade/iptal olan
-  siparişler hâlâ izlenmiyor; iade faturası da desteklenmiyor.
+- **Numara farkı (karar: dokunulmayacak):** Eylül 2026'da kesilen 89 faturanın
+  portaldaki numarası 1–80 ve 165–173, uygulamadaki kaydı 81–160 ve 174–182
+  (yeniden üretim eski kaydı ezmişti). Tutarlar birebir. Bu faturaların resmî
+  bağlantısı uygulamadan açılmaz, mail atılmamalı.
 - İl bilinmiyorsa (posta kodu yok, il yazılmamış, şehir alanına ilçe
   yazılmış) faturada il de ilçe de aynı çıkıyor (ör. Kadıköy / Kadıköy).
   Çözmek için ilçe→il listesi gerekir; kullanıcı gözden geçirme ekranında

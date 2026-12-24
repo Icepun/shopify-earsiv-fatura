@@ -37,6 +37,10 @@
       <span><strong id="bekleyen-baslik"></strong><small>Yüklediysen işaretle, yüklemediysen buradan devam et.</small></span>
       <span class="devam">Devam et</span>
     </button>
+    <button class="bekleyen iade" id="iade" hidden>
+      <span><strong id="iade-baslik"></strong><small>Fatura için ne yapacağını gör.</small></span>
+      <span class="devam">Bak</span>
+    </button>
     <div class="arama"><input type="search" id="ara-siparis" placeholder="Sipariş no, müşteri ya da ürün ara" aria-label="Siparişlerde ara"></div>
     <div class="liste" id="liste-siparis"></div>
     <footer class="alt" id="alt-siparis">
@@ -124,7 +128,7 @@
         <div class="alan"><label for="a-sira">Son kullanılan sıra</label><input type="number" id="a-sira" min="0"><small>Sonraki fatura bir fazlasını alır.</small></div>
         <div class="alan"><label for="a-kdv">KDV oranı (%)</label><input type="number" id="a-kdv" min="0" max="100"></div>
       </div>
-      <label class="kutucuk"><input type="checkbox" id="a-kargo"> Kargo ücretini ürünlerin fiyatına dağıt</label>
+      <label class="kutucuk"><input type="checkbox" id="a-kargo"> Kargo ücretini faturada ayrı satır göster</label>
       <div class="ikili">
         <div class="alan"><label for="a-kargo-unvan">Yedek kargo firması</label><input id="a-kargo-unvan"><small>Yalnızca firma tanınmazsa kullanılır.</small></div>
         <div class="alan"><label for="a-kargo-vkn">Firmanın vergi numarası</label><input id="a-kargo-vkn"></div>
