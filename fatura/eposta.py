@@ -18,6 +18,8 @@ import smtplib
 import ssl
 import subprocess
 import tempfile
+import threading
+import time
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
 from html import escape
@@ -27,6 +29,7 @@ from . import config
 from .gunluk import kayit
 
 PORT = 465
+GECICI_ONEK = "magicland-fatura-"
 
 
 class EpostaHatasi(RuntimeError):
@@ -53,31 +56,86 @@ def _edge_yolu() -> str:
     return yol
 
 
-def pdf_uret(sayfa: str, belge_no: str) -> bytes:
+def pdf_uret(sayfa: str, belge_no: str, bekleme: float = 90.0) -> bytes:
     """Fatura sayfasını PDF'e çevirir.
+
+    Edge'in kapanması beklenmez: işi arka plandaki bir sürece devredip hemen
+    kapanabiliyor, PDF saniyeler sonra geliyor. Çıktısı da dinlenmiyor; o
+    süreç yaşadıkça okuma bitmiyordu. Onun yerine dosyanın tamamlanması
+    beklenir (Edge'in ilk açılışı bir dakikayı bulabiliyor).
 
     Sayfa fatura çizilince başlığını belge numarası yapar; numara PDF'in
     başlığında yoksa çizim yarım kalmıştır, boş kâğıt gönderilmez.
     """
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as gecici:
-        hedef = Path(gecici) / "fatura.pdf"
-        try:
-            subprocess.run(
-                [_edge_yolu(), "--headless=new", "--disable-gpu", "--no-first-run",
-                 "--no-pdf-header-footer", "--virtual-time-budget=8000",
-                 f"--user-data-dir={Path(gecici) / 'profil'}",
-                 f"--print-to-pdf={hedef}", sayfa],
-                timeout=60, capture_output=True,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-            icerik = hedef.read_bytes()
-        except (OSError, subprocess.TimeoutExpired) as hata:
-            kayit.error("%s pdf uretilemedi: %r", belge_no, hata)
-            raise EpostaHatasi("Fatura PDF'i hazırlanamadı. Yeniden dene.")
-    if belge_no.encode() not in icerik and belge_no.encode("utf-16-be") not in icerik:
-        kayit.error("%s pdf'i bos cikti (%d bayt)", belge_no, len(icerik))
+    klasor = Path(tempfile.mkdtemp(prefix=GECICI_ONEK))
+    hedef = klasor / "fatura.pdf"
+    icerik = b""
+    try:
+        subprocess.Popen(
+            [_edge_yolu(), "--headless=new", "--disable-gpu", "--no-first-run",
+             "--no-pdf-header-footer", "--virtual-time-budget=8000",
+             f"--user-data-dir={klasor / 'profil'}", f"--print-to-pdf={hedef}", sayfa],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        son = time.monotonic() + bekleme
+        while time.monotonic() < son:
+            try:
+                icerik = hedef.read_bytes()
+            except OSError:  # henüz yok ya da yazılıyor
+                icerik = b""
+            if icerik.rstrip().endswith(b"%%EOF"):
+                break
+            time.sleep(0.2)
+    except OSError as hata:
+        kayit.error("%s pdf uretilemedi: %r", belge_no, hata)
+        raise EpostaHatasi("Fatura PDF'i hazırlanamadı. Yeniden dene.")
+    finally:
+        # Edge kapanana kadar profil klasörü kilitli kalabiliyor.
+        threading.Thread(target=_klasoru_sil, args=(klasor,), daemon=True).start()
+    if not icerik.rstrip().endswith(b"%%EOF") or (
+        belge_no.encode() not in icerik and belge_no.encode("utf-16-be") not in icerik
+    ):
+        kayit.error("%s pdf'i tamamlanmadi (%d bayt)", belge_no, len(icerik))
         raise EpostaHatasi("Fatura PDF'i hazırlanamadı. Yeniden dene.")
     return icerik
+
+
+def artiklari_temizle() -> None:
+    """Uygulama PDF'ten hemen sonra kapandıysa kalan geçici klasörleri siler."""
+    kalanlar = list(Path(tempfile.gettempdir()).glob(GECICI_ONEK + "*"))
+    if kalanlar:
+        _edge_surecini_kapat(GECICI_ONEK)
+    for klasor in kalanlar:
+        shutil.rmtree(klasor, ignore_errors=True)
+
+
+def _edge_surecini_kapat(iz: str) -> None:
+    """PDF için açtığımız Edge'den arkada kalan süreçleri kapatır.
+
+    Yalnızca komut satırında bizim geçici klasörümüz geçenler; kullanıcının
+    açık Edge pencerelerine dokunmaz.
+    """
+    try:
+        subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+             "Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | "
+             f"Where-Object {{ $_.CommandLine -like '*{iz}*' }} | "
+             "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.TimeoutExpired) as hata:
+        kayit.warning("edge sureci kapatilamadi: %r", hata)
+
+
+def _klasoru_sil(klasor: Path) -> None:
+    _edge_surecini_kapat(klasor.name)
+    for _ in range(20):
+        shutil.rmtree(klasor, ignore_errors=True)
+        if not klasor.exists():
+            return
+        time.sleep(1)
 
 
 def _gonder(mesaj: EmailMessage) -> None:

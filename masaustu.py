@@ -10,6 +10,7 @@ penceresinde gösterir (Windows'ta Edge WebView2). Tarayıcı, konsol ya da
 
 from __future__ import annotations
 
+import os
 import socket
 import sys
 import threading
@@ -100,6 +101,8 @@ def main() -> int:
         text_select=True,
     )
 
+    guncelleme.pencereyi_kapat = pencere.destroy
+
     def hazir_olunca() -> None:
         if sunucuyu_bekle(port):
             pencere.load_url(f"http://127.0.0.1:{port}/")
@@ -117,7 +120,10 @@ def main() -> int:
     # tarafında (ayarlar.json + SQLite), tarayıcı profilinde tutulan bir şey
     # yok.
     webview.start(hazir_olunca)
-    return 0
+    # Güncelleme pencereyi başka bir iş parçacığından kapattığında Python'un
+    # olağan kapanışı takılıp kalıyor; süreç ayakta, kilit elinde, yeni kopya
+    # da 15 saniye onu bekliyordu. Kayıtlar SQLite'a yazılmış durumda.
+    os._exit(0)
 
 
 if __name__ == "__main__":

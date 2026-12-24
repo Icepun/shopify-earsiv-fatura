@@ -368,7 +368,10 @@ mail gider.
   yazılır.
 - PDF'i Edge üretir (`--headless --print-to-pdf`), `/?belge=NO` sayfasından.
   Sayfa çizim bitince başlığını belge numarası yapar; numara PDF'te yoksa mail
-  gönderilmez.
+  gönderilmez. **Edge'in kapanmasını bekleme:** işi başka sürece devredip
+  40 ms'de çıkabiliyor, PDF sonra geliyor (1.10.0'da mailler bu yüzden
+  gitmedi). Yalnızca uygulama Gezgin'den açılınca görülüyor; paketli denemeyi
+  `explorer.exe yol\MagiclandFatura.exe` ile yap, komut satırından değil.
 
 ## Bilinen eksikler / muhtemel sıradaki işler
 
@@ -516,26 +519,14 @@ okunuyor (belirli ilerleme çubuğu). `httpx.stream`'e **timeout=None verme** �
 ağ takılınca indirme %0'da sonsuza kadar asılı kalıyor ve kullanıcı hiçbir
 şey görmüyordu; şimdi connect/read sınırı + 3 deneme var.
 
-### Uygulama kendini yeniden başlatmıyor — bilerek
+### Güncellemeden sonra kendini yeniden başlatma (1.10.1)
 
-Dosya değiştirildikten sonra kullanıcıya "kapatıp yeniden açın" deniyor.
-Otomatik yeniden başlatmanın **dört yolu denendi, dördü de tutmadı**
-(Windows 11, PyInstaller onefile, penceresiz):
-
-| Yöntem | Sonuç |
-|---|---|
-| `os.startfile(exe)` | Yeni örnek açılıyor ama PyInstaller "Error" kutusuyla ölüyor — eski sürüm hâlâ ayakta |
-| `subprocess.Popen(..., DETACHED_PROCESS)` | Yardımcı süreç biz kapanınca birlikte ölüyor |
-| `cmd /c start "" exe` | Aynı şekilde ölüyor |
-| Bekleyip açan `.cmd` + `os.startfile(show_cmd=0)` | `.cmd` sonuna kadar çalışıyor (kendini siliyor) ama başlattığı uygulama ayağa kalkmıyor |
-
-İzole testte `os.startfile` ile açılan çocuk süreç ebeveyn `os._exit(0)`
-yaptıktan sonra **yaşıyor** — yani mekanizma değil, uygulamanın kendi
-başlangıcı takılıyor. Tekrar denemeye kalkarsan `guncelleme.log`'a bak,
-körlemesine uğraşma.
-
-Tek çift tıklamaya değmez; kullanıcıya söylemek sıfır riskli ve her seferinde
-çalışıyor (1.0.14 -> 1.0.15 ile uçtan uca doğrulandı).
+`guncelleme._yeni_kopyayi_ac()`: `PYINSTALLER_RESET_ENVIRONMENT=1` ile
+`os.startfile`, sonra bu kopya kapanır. Eskiden denenen dört yolun hiçbiri
+tutmamıştı; eksik olan bu değişkendi. O olmadan yeni kopya kendini eskisinin
+alt süreci sanıp onun silinen geçici klasörünü kullanıyor. Yeni kopya, eskisi
+kilidi bırakana kadar bekler (`tek_ornek`). Açılamazsa kullanıcıya elle
+yeniden açması söylenir. Sorun olursa `guncelleme.log`'a bak.
 
 ### `private_mode` kapatma
 

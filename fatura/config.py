@@ -25,7 +25,7 @@ from dotenv import dotenv_values
 
 KOK = Path(__file__).resolve().parent.parent
 
-SURUM = "1.10.0"
+SURUM = "1.10.1"
 UYGULAMA_ADI = "Magicland Fatura"
 MAGAZA_ADI = "Magicland 3D"
 GITHUB_DEPO = "Icepun/shopify-earsiv-fatura"

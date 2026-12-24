@@ -6,13 +6,14 @@ Ağa çıkmaz, gerçek veritabanına ve ayarlara dokunmaz.
 """
 
 import tempfile
+import threading
 import unittest
 from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 from xml.etree import ElementTree as ET
 
-from fatura import config, depo, eposta, ubl
+from fatura import config, depo, eposta, guncelleme, ubl
 from fatura.donustur import siparisi_faturaya_cevir
 
 CBC = "{urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2}"
@@ -162,10 +163,38 @@ class Mail(unittest.TestCase):
         adsiz = {**self.BELGE, "icerik": {"alici": {"eposta": "a@b.com"}}}
         self.assertTrue(hazirla(adsiz, "Merhaba {ad},")["duz"].startswith("Merhaba,"))
 
+    def test_pdf_edge_kapandiktan_sonra_gelse_de_beklenir(self):
+        def edge(komut, **_):
+            hedef = Path(next(k for k in komut if k.startswith("--print-to-pdf=")).split("=", 1)[1])
+            threading.Timer(0.1, hedef.write_bytes, [b"%PDF MGL1 yarim"]).start()
+            threading.Timer(0.6, hedef.write_bytes, [b"%PDF MGL1 tamam\n%%EOF\n"]).start()
+        with mock.patch.object(eposta, "_edge_yolu", lambda: "edge"), \
+                mock.patch.object(eposta, "_edge_surecini_kapat"), \
+                mock.patch.object(eposta.subprocess, "Popen", edge):
+            self.assertIn(b"tamam", eposta.pdf_uret("x", "MGL1", bekleme=5))
+            with self.assertRaises(eposta.EpostaHatasi):
+                eposta.pdf_uret("x", "BASKA", bekleme=2)
+
     def test_adres_denetimi(self):
         self.assertTrue(eposta.adres_gecerli("a.b@c.com"))
         for kotu in ("", None, "ab", "a@b", "a@b.com, c@d.com", "a@b.com\nBcc: x@y.com"):
             self.assertFalse(eposta.adres_gecerli(kotu))
+
+
+class Guncelleme(unittest.TestCase):
+    def sor(self, **yanit):
+        with mock.patch.object(guncelleme.httpx, "get", **yanit), mock.patch.object(config, "SURUM", "1.9.0"):
+            return guncelleme.guncelleme_kontrol()
+
+    def test_sorulamazsa_guncel_denmez(self):
+        self.assertTrue(self.sor(side_effect=guncelleme.httpx.ConnectError("x"))["denetlenemedi"])
+        self.assertTrue(self.sor(return_value=mock.Mock(status_code=403))["denetlenemedi"])
+
+    def test_iki_haneli_surum(self):
+        yanit = lambda etiket: mock.Mock(status_code=200, json=lambda: {"tag_name": etiket})
+        self.assertTrue(self.sor(return_value=yanit("v1.10.0"))["var"])
+        ayni = self.sor(return_value=yanit("v1.9.0"))
+        self.assertFalse(ayni["var"] or ayni.get("denetlenemedi"))
 
 
 if __name__ == "__main__":

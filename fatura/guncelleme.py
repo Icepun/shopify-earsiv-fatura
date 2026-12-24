@@ -22,6 +22,7 @@ import sys
 import time
 import threading
 from pathlib import Path
+from typing import Callable
 
 import httpx
 
@@ -62,7 +63,11 @@ def daha_yeni_mi(uzak: str, yerel: str) -> bool:
 
 
 def guncelleme_kontrol() -> dict:
-    """En son sürümü sorar. Ağ hatasında sessizce 'yok' döner."""
+    """En son sürümü sorar.
+
+    Sorulamadıysa `denetlenemedi` döner; eskiden bu durum "yeni sürüm yok"
+    ile aynı görünüyor, arayüz eski sürüme "güncel" yazıyordu.
+    """
     temel = {
         "var": False,
         "yerel_surum": config.SURUM,
@@ -76,10 +81,10 @@ def guncelleme_kontrol() -> dict:
             follow_redirects=True,
         )
         if cevap.status_code != 200:
-            return {**temel, "mesaj": f"Sürüm bilgisi alınamadı (HTTP {cevap.status_code})."}
+            return {**temel, "denetlenemedi": True, "mesaj": f"Sürüm bilgisi alınamadı (HTTP {cevap.status_code})."}
         veri = cevap.json()
     except (httpx.HTTPError, ValueError) as hata:
-        return {**temel, "mesaj": f"Sürüm sunucusuna ulaşılamadı: {hata}"}
+        return {**temel, "denetlenemedi": True, "mesaj": f"Sürüm sunucusuna ulaşılamadı: {hata}"}
 
     etiket = veri.get("tag_name") or veri.get("name") or ""
     if not daha_yeni_mi(etiket, config.SURUM):
@@ -187,7 +192,7 @@ def _gunluge_yaz(metin: str) -> None:
     try:
         yol = config.veri_klasoru() / "guncelleme.log"
         with yol.open("a", encoding="utf-8") as dosya:
-            dosya.write(metin + "\n")
+            dosya.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {metin}\n")
     except OSError:
         pass
 
@@ -239,17 +244,45 @@ def kuruluma_gec() -> dict:
         return {"tamam": False, "hata": f"Dosya değiştirilemedi: {hata}"}
     _gunluge_yaz("dosya degistirildi")
 
-    # Uygulamayı kendimiz yeniden başlatmıyoruz.
-    #
-    # Denenenler ve sonuçları (hepsi Windows 11 + PyInstaller onefile):
-    #   - os.startfile: yeni örnek açılıyor ama eski sürüm hâlâ ayakta
-    #     olduğu için PyInstaller'ın "Error" kutusuyla ölüyor.
-    #   - subprocess.Popen (DETACHED_PROCESS / cmd start / gizli powershell):
-    #     yardımcı süreç biz kapanınca birlikte ölüyor.
-    #   - Bekleyip açan .cmd yardımcısı: .cmd sonuna kadar çalışıyor
-    #     (kendini siliyor) ama başlattığı uygulama ayağa kalkmıyor.
-    #
-    # Güvenilir olan yol: dosyayı değiştirip kullanıcıya söylemek. Uygulama
-    # bir sonraki açılışta yeni sürümle gelir. Bir çift tıklama, sıfır risk.
-    _gunluge_yaz("kurulum tamam, yeniden baslatma kullaniciya birakildi")
-    return {"tamam": True, "yeniden_baslat_gerekli": True}
+    try:
+        _yeni_kopyayi_ac(calisan)
+    except OSError as hata:
+        _gunluge_yaz(f"yeni kopya acilamadi: {hata}")
+        return {"tamam": True, "yeniden_basliyor": False}
+    # Yanıt arayüze ulaşsın diye kapanma biraz sonra.
+    threading.Thread(target=_kendini_kapat, daemon=True).start()
+    return {"tamam": True, "yeniden_basliyor": True}
+
+
+def _yeni_kopyayi_ac(exe: Path) -> None:
+    """Yeni sürümü bizden bağımsız bir süreç olarak açar.
+
+    PyInstaller tek dosyalık uygulamada açılan geçici klasörü ortam
+    değişkeniyle alt süreçlere devreder. Aynı .exe'yi buradan açınca yeni
+    kopya kendini bizim alt sürecimiz sanıp bizim klasörümüzü kullanıyor, o
+    klasör de biz kapanınca silindiği için ölüyordu.
+    PYINSTALLER_RESET_ENVIRONMENT ona sıfırdan başlamasını söyler.
+
+    Yeni kopya, bu kopya kapanıp kilidi bırakana kadar bekler (tek_ornek).
+    """
+    for ad in [a for a in os.environ if a.startswith(("_PYI_", "_MEIPASS"))]:
+        del os.environ[ad]
+    os.environ["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    os.startfile(str(exe))
+    _gunluge_yaz("yeni kopya acildi, bu kopya kapaniyor")
+
+
+# Pencereyi kapatan işlev; masaustu.py doldurur.
+pencereyi_kapat: Callable[[], None] | None = None
+
+
+def _kendini_kapat() -> None:
+    time.sleep(1.5)
+    try:
+        if pencereyi_kapat:
+            pencereyi_kapat()
+    except Exception as hata:
+        _gunluge_yaz(f"pencere kapatilamadi: {hata!r}")
+    # Kapanış takılırsa kilit bırakılmaz ve yeni kopya boşuna bekler.
+    time.sleep(4)
+    os._exit(0)

@@ -841,6 +841,7 @@ function sekmeyiAc(ad) {
 }
 document.querySelectorAll("[data-sekme]").forEach((d) => d.addEventListener("click", () => sekmeyiAc(d.dataset.sekme)));
 $("#yenile").addEventListener("click", async () => {
+  guncellemeyeBak();
   durum.kesilenler = null;
   await yenile();
   if (durum.sekme === "kesilenler") kesilenleriAc();
@@ -848,7 +849,7 @@ $("#yenile").addEventListener("click", async () => {
 // Uygulama açık unutulduysa pencereye dönünce liste kendiliğinden tazelenir.
 addEventListener("focus", () => {
   if (!durum.ilkYukleme && !durum.duzenleniyor && !durum.teslim && !durum.iadeAcik && !durum.hazirlaniyor
-    && !document.querySelector("dialog[open]") && Date.now() - durum.sonYenileme > 10 * 60 * 1000) yenile();
+    && !document.querySelector("dialog[open]") && Date.now() - durum.sonYenileme > 10 * 60 * 1000) { yenile(); guncellemeyeBak(); }
 });
 
 // ─── ayarlar ─────────────────────────────────────────────────────
@@ -965,16 +966,18 @@ $("#a-ornek").addEventListener("change", async (o) => {
 
 let guncellemeUrl = "";
 async function guncellemeyeBak() {
+  // İndirme sürerken ya da kurulum bitmişken şeridi yeniden açma.
+  if ($("#guncelleme-kur").disabled) return;
   $("#surum").textContent = `${durum.surum || ""} denetleniyor…`;
   try {
     const g = await cagir("/api/guncelleme");
-    $("#surum").textContent = g.var ? `${durum.surum}, yenisi ${g.surum}` : `${durum.surum}, güncel`;
+    $("#surum").textContent = `${durum.surum}, ${g.var ? "yenisi " + g.surum : g.denetlenemedi ? "denetlenemedi" : "güncel"}`;
     if (!g.var || !g.kurulabilir) return;
     guncellemeUrl = g.indirme_url;
     $("#guncelleme-baslik").textContent = `Yeni sürüm hazır: ${g.surum}`;
     $("#guncelleme-aciklama").textContent = (g.notlar || "").split("\n")[0];
     $("#guncelleme").hidden = false;
-  } catch { $("#surum").textContent = durum.surum || ""; }
+  } catch { $("#surum").textContent = `${durum.surum || ""}, denetlenemedi`; }
 }
 $("#surum").addEventListener("click", guncellemeyeBak);
 $("#guncelleme-sonra").addEventListener("click", () => { $("#guncelleme").hidden = true; });
@@ -995,6 +998,11 @@ $("#guncelleme-kur").addEventListener("click", async () => {
     yazi.textContent = "Kuruluyor…";
     const k = await cagir("/api/guncelleme/kur", {});
     if (!k.tamam) throw new Error(k.hata || "Kurulamadı.");
+    if (k.yeniden_basliyor) {
+      $("#guncelleme-baslik").textContent = "Güncellendi";
+      yazi.textContent = "Uygulama kapanıp yeni sürümle açılıyor…";
+      return;
+    }
     $("#guncelleme").hidden = true;
     mesaj("Güncelleme kuruldu. Uygulamayı kapatıp yeniden aç.", "uyari");
   } catch (h) {

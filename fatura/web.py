@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+import threading
 import uuid
 import webbrowser
 import zipfile
@@ -166,6 +167,7 @@ def _baslangic() -> None:
     depo.eski_veritabanini_tasi()
     depo.hazirla()
     depo.yedekle()
+    threading.Thread(target=eposta.artiklari_temizle, daemon=True).start()
 
 
 @uygulama.exception_handler(Exception)
