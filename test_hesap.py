@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 from xml.etree import ElementTree as ET
 
-from fatura import config, depo, ubl
+from fatura import config, depo, eposta, ubl
 from fatura.donustur import siparisi_faturaya_cevir
 
 CBC = "{urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2}"
@@ -134,6 +134,23 @@ class Kayit(unittest.TestCase):
         self.assertEqual(len(yedekler), 1)
         with mock.patch.object(config, "VERITABANI", yedekler[0]):
             self.assertEqual(len(depo.belgeler()), 1)
+
+
+class Mail(unittest.TestCase):
+    BELGE = {"belge_no": "MGL2026000000001", "siparis_no": "#1267", "tutar": "1584.99",
+             "icerik": {"alici": {"ad": "Ali <b>", "soyad": "Veli", "eposta": "ali@ornek.com"}}}
+
+    def test_mail_icerigi(self):
+        m = eposta.fatura_maili(self.BELGE, "https://ornek.com/f", b"%PDF")
+        self.assertEqual((m["To"], m["Subject"]), ("ali@ornek.com", "1267 numaralı siparişinizin faturası"))
+        self.assertIn("1.584,99 TL", m.get_body(("plain",)).get_content())
+        self.assertIn("Ali &lt;b&gt;", m.get_body(("html",)).get_content())
+        self.assertEqual([e.get_filename() for e in m.iter_attachments()], ["MGL2026000000001.pdf"])
+
+    def test_adres_denetimi(self):
+        self.assertTrue(eposta.adres_gecerli("a.b@c.com"))
+        for kotu in ("", None, "ab", "a@b", "a@b.com, c@d.com", "a@b.com\nBcc: x@y.com"):
+            self.assertFalse(eposta.adres_gecerli(kotu))
 
 
 if __name__ == "__main__":

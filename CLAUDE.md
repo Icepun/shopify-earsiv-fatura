@@ -43,6 +43,7 @@ fatura/depo.py         SQLite: durum, belge geçmişi, fatura numarası sayacı
 fatura/gunluk.py       uygulama.log: beklenmeyen hatalar ve yapılan işlemler
 fatura/tek_ornek.py    aynı anda tek kopya çalışsın (Windows kilidi)
 fatura/guncelleme.py   GitHub Releases: sürüm kontrolü, indirme, kendini değiştirme
+fatura/eposta.py       müşteriye fatura maili (PDF + SMTP)
 fatura/web.py          FastAPI panel sunucusu
 static/index.html      arayüzün iskeleti
 static/uygulama.css    görünüm (açık/koyu tema, yazdırma)
@@ -334,10 +335,20 @@ faturalarında bunları tek bir `cbc:Note` içinde yazıyor (INT2026000000644);
 
 ## Müşteriye fatura maili
 
-e-Faturam mail atmıyor: Portal Ayarları > Genel > "Mail Gönderimlerini
-Aktifleştir" kapalı (24.12.2026). Uygulamaya ayrı mail sistemi bilerek
-yazılmadı: resmî PDF portalda, alıcının e-postası XML'de zaten var. Ayar
-bütün kanalları etkileyebilir; Berke onaylamadan açma.
+Uygulama gönderir (`fatura/eposta.py`, 1.8.0): info@magicland3d.com,
+Hostinger SMTP, 465/SSL. Şifreyi kullanıcı Ayarlar'dan girer, arayüze geri
+gönderilmez. e-Faturam'ın kendi mail ayarı kapalı kalmalı, yoksa müşteriye iki
+mail gider.
+
+- "Kesildi İşaretle"den sonra kutusu işaretliyse otomatik, Kesilenler'den tek
+  tek. `belgeler.mail_zamani` doluysa yalnızca kullanıcı isterse yinelenir.
+  Yalnızca `yuklendi` durumundaki belge gönderilir.
+- **Ek, uygulamanın kendi PDF'idir.** Resmî PDF otomatik alınamıyor: herkese
+  açık fatura sayfası reCAPTCHA istiyor. Maile resmî faturanın bağlantısı da
+  yazılır.
+- PDF'i Edge üretir (`--headless --print-to-pdf`), `/?belge=NO` sayfasından.
+  Sayfa çizim bitince başlığını belge numarası yapar; numara PDF'te yoksa mail
+  gönderilmez.
 
 ## Bilinen eksikler / muhtemel sıradaki işler
 

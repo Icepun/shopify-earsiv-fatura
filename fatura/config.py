@@ -25,8 +25,9 @@ from dotenv import dotenv_values
 
 KOK = Path(__file__).resolve().parent.parent
 
-SURUM = "1.7.0"
+SURUM = "1.8.0"
 UYGULAMA_ADI = "Magicland Fatura"
+MAGAZA_ADI = "Magicland 3D"
 GITHUB_DEPO = "Icepun/shopify-earsiv-fatura"
 
 # Shopify emekli sürüme gelen isteği sessizce en eski desteklenen sürümle
@@ -59,6 +60,10 @@ ALANLAR: dict[str, tuple[str, object]] = {
     "site_adresi":             ("SITE_ADRESI", "https://magicland3d.com"),
     "kargo_unvan":             ("KARGO_UNVAN", ""),
     "kargo_vkn":               ("KARGO_VKN", ""),
+    # Kesilen faturayı müşteriye gönderen posta kutusu (bkz. eposta.py)
+    "eposta_adresi":           ("EPOSTA_ADRESI", "info@magicland3d.com"),
+    "eposta_sifre":            ("EPOSTA_SIFRE", ""),
+    "eposta_sunucu":           ("EPOSTA_SUNUCU", "smtp.hostinger.com"),
     # ── Hepsiburada e-Faturam XML üretimi ──
     # Fatura numarası seri + yıl + 9 hane: MGL2026000000001
     "fatura_seri":             ("FATURA_SERI", "MGL"),
@@ -83,7 +88,9 @@ ALANLAR: dict[str, tuple[str, object]] = {
 }
 
 # Ayarlar ekranına değeri gönderilmeyen, yalnızca yazılabilen alanlar.
-GIZLI_ALANLAR = {"shopify_gizli_anahtar", "shopify_token", "gib_sifre"}
+GIZLI_ALANLAR = {
+    "shopify_gizli_anahtar", "shopify_token", "gib_sifre", "eposta_sifre",
+}
 
 # Boş gelirse ESKİ DEĞERİ KORUNAN alanlar.
 #
@@ -97,6 +104,7 @@ KORUNAN_ALANLAR = {
     "satici_mahalle", "satici_bina_no", "satici_kapi_no",
     "satici_ilce", "satici_il", "satici_posta_kodu",
     "satici_telefon", "satici_eposta", "fatura_seri", "site_adresi",
+    "eposta_adresi", "eposta_sunucu",
 } | GIZLI_ALANLAR
 
 _ayarlar: dict = {}

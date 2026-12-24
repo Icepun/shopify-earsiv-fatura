@@ -89,6 +89,14 @@
       <div id="a-sinav"></div>
     </section>
     <section>
+      <h3>Müşteriye mail</h3>
+      <div class="alan"><label for="a-eposta">Gönderen adres</label><input id="a-eposta" type="email" autocomplete="off"></div>
+      <div class="alan"><label for="a-eposta-sifre">Bu adresin şifresi <em id="a-eposta-kayitli" hidden>kayıtlı</em></label><input type="password" id="a-eposta-sifre" autocomplete="new-password"><small>Webmail'e girerken kullandığın şifre.</small></div>
+      <div class="alan"><label for="a-eposta-sunucu">Mail sunucusu</label><input id="a-eposta-sunucu"></div>
+      <button id="a-mail-dene" disabled>Kendime Deneme Maili Gönder</button>
+      <div id="a-mail-sonuc"></div>
+    </section>
+    <section>
       <h3>Fatura bilgilerin</h3>
       <div class="alan ornek"><label for="a-ornek">Eski bir faturadan doldur</label><input type="file" id="a-ornek" accept=".xml"><small>e-Faturam'dan XML olarak indirdiğin bir faturayı seç, alanlar kendiliğinden dolar.</small><div id="a-ornek-sonuc"></div></div>
       <div class="ikili">

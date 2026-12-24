@@ -224,6 +224,9 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(400p
 .kagit .cubuk > i { background: #0b6b62; }
 .kagit input[type=checkbox] { accent-color: #0b6b62; }
 
+.mail-sec { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.mail-not { margin: 0 0 10px; color: var(--kagit-soluk); font-size: 13px; }
+
 /* ── mesajlar ── */
 .mesajlar { position: fixed; right: 18px; bottom: 18px; width: min(430px, calc(100vw - 36px)); display: grid; gap: 8px; z-index: 60; }
 .mesaj {
@@ -265,7 +268,7 @@ dialog h2 { margin: 0; font: 600 19px/1.25 var(--baslik); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
-@media (max-width: 860px) {
+@media screen and (max-width: 860px) {
   body { overflow: auto; height: auto; }
   main { display: block; }
   .sol { border-right: 0; } .liste { max-height: 55vh; } .masa { min-height: 60vh; }
@@ -273,8 +276,14 @@ dialog h2 { margin: 0; font: 600 19px/1.25 var(--baslik); }
   .kagit { padding: 20px 16px; } .kunye, .duzen { grid-template-columns: 1fr; }
   .alt { position: sticky; bottom: 0; flex-wrap: wrap; }
 }
+/* Mail eki için yalnızca faturanın çizildiği sayfa (?belge=…) */
+body.yalniz { display: block; background: #fff; }
+.yalniz > *:not(main), .yalniz .sol, .yalniz .araclar { display: none !important; }
+.yalniz main, .yalniz .masa, .yalniz .yuzey { display: block; padding: 0; background: none; }
+.yalniz .kagit { width: 100%; box-shadow: none; background: #fff; }
+
 @media print {
-  @page { margin: 12mm; }
+  @page { size: A4; margin: 12mm; }
   body { display: block; overflow: visible; background: #fff; }
   .ust, .sol, .araclar, .mesajlar, .guncelleme, dialog { display: none !important; }
   main, .masa, .yuzey { display: block; padding: 0; overflow: visible; background: none; }

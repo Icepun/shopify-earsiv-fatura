@@ -409,6 +409,8 @@ $("#araclar").addEventListener("click", async (o) => {
       await cagir("/api/tarayicida-ac", { sayfa: "fatura", belge_no: b.belge_no });
     } else if (is === "yazdir") {
       print();
+    } else if (is === "mail") {
+      await tekMail(b, o.target);
     } else if (is === "geri") {
       await geriAl(b);
     }
@@ -469,7 +471,7 @@ async function bekleyenleriYukle() {
   $("#bekleyen-baslik").textContent = `${durum.bekleyenler.length} fatura portala yüklenmeyi bekliyor`;
 }
 function teslimiAc(idler) {
-  durum.teslim = { secili: new Set(idler || durum.bekleyenler.map((b) => b.siparis_id)), adim: 0 };
+  durum.teslim = { secili: new Set(idler || durum.bekleyenler.map((b) => b.siparis_id)), adim: 0, mail: true };
 }
 $("#bekleyen").addEventListener("click", () => {
   teslimiAc();
@@ -490,6 +492,8 @@ function teslimMasasi(animasyon) {
         Sonra <b>Taslak</b> sayfasında hepsini seçip <b>Gönder</b>'e bas.</p>
         <button data-teslim="portal" class="${t.adim === 1 ? "birincil" : ""}">e-Faturam'ı Aç</button></li>
       <li><p>Gönderdiysen burada işaretle. Siparişler Shopify'da faturalandı olarak görünür.</p>
+        ${durum.mailHazir ? `<label class="mail-sec"><input type="checkbox" data-teslim-mail ${t.mail ? "checked" : ""}> Faturaları müşterilere maille gönder</label>`
+    : '<p class="mail-not">Müşterilere mail gitmesi için Ayarlar\'dan e-posta şifreni gir.</p>'}
         <button data-teslim="isaretle" class="${t.adim >= 2 ? "birincil" : ""}" ${kapali}>${n > 1 ? `${n} Faturayı` : "Faturayı"} Kesildi İşaretle</button>
         <button data-teslim="vazgec" class="sade" ${kapali}>Vazgeç</button>
         <div id="teslim-ilerleme" hidden><div class="cubuk"><i></i></div><span></span></div></li>
@@ -509,6 +513,7 @@ $("#yuzey").addEventListener("click", async (o) => {
     teslimMasasi();
     return;
   }
+  if (o.target.matches("[data-teslim-mail]")) { t.mail = o.target.checked; return; }
   if (!is) return;
   const idler = durum.bekleyenler.filter((b) => t.secili.has(b.siparis_id)).map((b) => b.siparis_id);
   try {
@@ -523,8 +528,10 @@ $("#yuzey").addEventListener("click", async (o) => {
       teslimMasasi();
     } else if (is === "isaretle") {
       if (!await onay("Portalda gönderdin mi?",
-        `${idler.length} sipariş faturalandı olarak işaretlenecek. Taslakta kalan fatura resmî sayılmaz.`, "Gönderdim, İşaretle")) return;
-      await topluIs("/api/isaretle", idler, "isaretlenen", (n) => `${n} fatura kesildi olarak işaretlendi.`);
+        `${idler.length} sipariş faturalandı olarak işaretlenecek${t.mail && durum.mailHazir ? " ve faturalar müşterilere maille gidecek" : ""}. Taslakta kalan fatura resmî sayılmaz.`,
+        "Gönderdim, İşaretle")) return;
+      const nolar = t.mail && durum.mailHazir ? durum.bekleyenler.filter((b) => idler.includes(b.siparis_id)).map((b) => b.belge_no) : [];
+      await topluIs("/api/isaretle", idler, "isaretlenen", (n) => `${n} fatura kesildi olarak işaretlendi.`, nolar);
     } else if (is === "vazgec") {
       if (!await onay("Bu faturalardan vazgeçilsin mi?",
         `${idler.length} sipariş yeniden kesilecekler listesine döner ve sonra yeni numara alır.\n\nPortala yüklediysen önce oradan sil.`, "Geri Al")) return;
@@ -533,7 +540,19 @@ $("#yuzey").addEventListener("click", async (o) => {
   } catch (h) { mesaj(h.message, "hata"); }
 });
 
-async function topluIs(yol, idler, sayac, bitince) {
+/** Kesilen faturaları birer birer müşterilere gönderir. */
+async function mailleriGonder(nolar, ilerleme) {
+  let giden = 0;
+  const hatalar = [];
+  for (const [i, no] of nolar.entries()) {
+    ilerleme(i, nolar.length);
+    try { giden += (await cagir("/api/mail-gonder", { belge_no: no })).gonderildi ? 1 : 0; } catch (h) { hatalar.push(h.message); }
+  }
+  ilerleme(nolar.length, nolar.length);
+  return { giden, hatalar };
+}
+
+async function topluIs(yol, idler, sayac, bitince, mailNolari = []) {
   hatalariTemizle();
   document.querySelectorAll("[data-teslim], [data-teslim-sec]").forEach((d) => { d.disabled = true; });
   const kutu = $("#teslim-ilerleme");
@@ -545,6 +564,13 @@ async function topluIs(yol, idler, sayac, bitince) {
   goster(0, idler.length);
   let sonuc = null, sorun = null;
   try { sonuc = await parcaParca(yol, idler, sayac, goster); } catch (h) { sorun = h; }
+  let mail = null;
+  if (mailNolari.length && sonuc && !sonuc.hatalar.length) {
+    mail = await mailleriGonder(mailNolari, (n, m) => {
+      goster(n, m);
+      kutu.querySelector("span").textContent = `Müşterilere gönderiliyor, ${n} / ${m}`;
+    });
+  }
   Object.assign(durum, { kesilenler: null, teslim: null, acik: null });
   // Mesajlar yenilemeden sonra yazılır; yenileme eski hataları temizliyor.
   await yenile();
@@ -552,7 +578,10 @@ async function topluIs(yol, idler, sayac, bitince) {
   if (sonuc) {
     mesaj(bitince(sonuc.tamam), sonuc.hatalar.length ? "uyari" : "");
     sonuc.hatalar.forEach((h) => mesaj(h, "hata"));
+    if (mailNolari.length && !mail) mesaj("Mailler gönderilmedi. Kesilenler'den tek tek gönderebilirsin.", "uyari");
   }
+  if (mail?.giden) mesaj(`${mail.giden} müşteriye faturası gönderildi.`);
+  mail?.hatalar.forEach((h) => mesaj(h, "hata"));
 }
 
 // ─── kesilenler ──────────────────────────────────────────────────
@@ -616,12 +645,13 @@ function kesilenleriCiz() {
   const ara = $("#ara-kesilen").value.trim().toLocaleLowerCase("tr");
   const liste = durum.kesilenler.filter((b) => (!durum.ay || belgeGunu(b).startsWith(durum.ay))
     && aramayaUyar([b.belge_no, b.siparis_no, b.icerik ? aliciAdi(b.icerik.alici) : "", b.ettn].join(" "), ara));
+  const mailYazisi = (b) => b.mail_zamani && gecerli(b) ? ", mail gitti" : "";
   const DURUM_YAZISI = { iptal: ", geri alındı", uretildi: ", yüklenmeyi bekliyor" };
   $("#liste-kesilen").innerHTML = liste.map((b) => `
     <div class="satir tek ${gecerli(b) ? "" : "iptal"}" data-belge="${kacis(b.belge_no)}" tabindex="0" aria-current="${b.belge_no === durum.acikBelge}">
       <div class="kim"><span>${kacis(b.siparis_no)}</span>${kacis(b.icerik ? aliciAdi(b.icerik.alici) : "")}</div>
       <div class="tutar">${para(b.tutar)}</div>
-      <div class="ne">${kacis(b.belge_no)}${DURUM_YAZISI[b.durum] || ""}</div><div class="gun">${isoTr(belgeGunu(b))}</div></div>`).join("")
+      <div class="ne">${kacis(b.belge_no)}${DURUM_YAZISI[b.durum] || ""}${mailYazisi(b)}</div><div class="gun">${isoTr(belgeGunu(b))}</div></div>`).join("")
     || `<div class="bos"><strong>${durum.kesilenler.length ? "Eşleşen fatura yok" : "Henüz fatura kesilmedi"}</strong></div>`;
   const g = liste.filter(gecerli), kdvBelli = g.length && g.every((b) => b.icerik);
   $("#kesilen-adet").textContent = `${g.length} fatura`
@@ -648,6 +678,7 @@ function belgeMasasi(animasyon) {
   const b = durum.kesilenler?.find((x) => x.belge_no === durum.acikBelge);
   if (!b) { masayaKoy(masaBos("Masa boş", "Bir fatura seçince burada açılır.")); return; }
   $("#araclar").innerHTML = `${b.durum === "yuklendi" && b.ettn ? '<button data-is="resmi">Resmî faturayı aç</button>' : ""}
+    ${b.icerik && b.durum === "yuklendi" ? `<button data-is="mail">${b.mail_zamani ? "Yeniden mail at" : "Müşteriye mail at"}</button>` : ""}
     ${b.icerik ? '<button data-is="yazdir">Yazdır</button>' : ""}${b.durum === "yuklendi" ? '<button data-is="geri">Geri al</button>' : ""}`;
   if (!b.icerik) {
     masayaKoy(masaBos(kacis(b.belge_no), gecerli(b)
@@ -659,6 +690,26 @@ function belgeMasasi(animasyon) {
     faturaNo: b.belge_no, tarih: isoTr(belgeGunu(b)), ettn: b.ettn, damga: damga && { metin: damga, yeni: animasyon },
     dipnot: (b.icerik.yeniden ? "Sipariş bilgilerinden yeniden oluşturuldu." : "Bilgi amaçlı görünüm.") + " Geçerli olan resmî faturadır.",
   }), animasyon);
+}
+
+async function tekMail(b, dugme) {
+  if (!durum.mailHazir) { mesaj("Önce Ayarlar'dan e-posta şifreni gir.", "uyari"); return; }
+  const adres = b.icerik.alici.eposta;
+  if (!adres) { mesaj("Bu müşterinin e-posta adresi yok.", "hata"); return; }
+  if (!await onay("Fatura müşteriye gönderilsin mi?",
+    `${b.belge_no} numaralı fatura ${adres} adresine gidecek.${b.mail_zamani ? " Bu fatura daha önce gönderildi." : ""}`, "Gönder")) return;
+  dugme.disabled = true;
+  dugme.textContent = "Gönderiliyor…";
+  $("#akis").classList.add("acik");
+  try {
+    await cagir("/api/mail-gonder", { belge_no: b.belge_no, tekrar: true });
+    b.mail_zamani = new Date().toISOString();
+    mesaj("Fatura gönderildi.");
+  } finally {
+    $("#akis").classList.remove("acik");
+    kesilenleriCiz();
+    masayiCiz();
+  }
 }
 
 async function geriAl(b) {
@@ -703,6 +754,7 @@ const AYAR = {
   "a-s-unvan": "satici_unvan", "a-s-mahalle": "satici_mahalle", "a-s-bina": "satici_bina_no", "a-s-kapi": "satici_kapi_no",
   "a-s-ilce": "satici_ilce", "a-s-il": "satici_il", "a-s-posta": "satici_posta_kodu", "a-s-tel": "satici_telefon",
   "a-s-eposta": "satici_eposta", "a-seri": "fatura_seri", "a-kargo-unvan": "kargo_unvan", "a-kargo-vkn": "kargo_vkn",
+  "a-eposta": "eposta_adresi", "a-eposta-sunucu": "eposta_sunucu",
 };
 // Sıra yalnızca elle değiştirilirse gönderilir; yoksa kaydetmek sayacı geri sarardı.
 let yuklenenSira = "";
@@ -715,20 +767,21 @@ async function ayarlariYukle() {
   $("#a-kdv").value = a.kdv_orani;
   $("#a-kargo").checked = a.kargoyu_dagit;
   $("#a-gizli-kayitli").hidden = !a.dolu_gizliler.shopify_gizli_anahtar;
-  Object.assign(durum, { satici: a.satici, surum: a.surum });
+  $("#a-eposta-kayitli").hidden = !a.dolu_gizliler.eposta_sifre;
+  Object.assign(durum, { satici: a.satici, surum: a.surum, mailHazir: a.mail_hazir });
   if (!$("#surum").textContent) $("#surum").textContent = a.surum;
   // Form dolmadan kaydedilirse ayarlar silinebilirdi.
-  $("#a-kaydet").disabled = $("#a-sina").disabled = false;
+  $("#a-kaydet").disabled = $("#a-sina").disabled = $("#a-mail-dene").disabled = false;
   return a;
 }
 function ayarFormu() {
-  const g = { shopify_gizli_anahtar: $("#a-gizli").value, kdv_orani: $("#a-kdv").value, kargoyu_dagit: $("#a-kargo").checked };
+  const g = { shopify_gizli_anahtar: $("#a-gizli").value, eposta_sifre: $("#a-eposta-sifre").value, kdv_orani: $("#a-kdv").value, kargoyu_dagit: $("#a-kargo").checked };
   for (const [id, ad] of Object.entries(AYAR)) g[ad] = $("#" + id).value;
   if ($("#a-sira").value.trim() !== yuklenenSira) g.fatura_sira = $("#a-sira").value;
   return g;
 }
 async function ayarlariAc() {
-  $("#a-sinav").innerHTML = $("#a-ornek-sonuc").innerHTML = "";
+  $("#a-sinav").innerHTML = $("#a-ornek-sonuc").innerHTML = $("#a-mail-sonuc").innerHTML = "";
   if (!$("#ayarlar").open) $("#ayarlar").showModal();
   try {
     await ayarlariYukle();
@@ -745,7 +798,7 @@ $("#a-kaydet").addEventListener("click", async () => {
   d.textContent = "Kaydediliyor…";
   try {
     const s = await cagir("/api/ayarlar", { ayarlar: ayarFormu() });
-    $("#a-gizli").value = "";
+    $("#a-gizli").value = $("#a-eposta-sifre").value = "";
     await ayarlariYukle();
     $("#ayarlar").close();
     await yenile();
@@ -771,6 +824,19 @@ $("#a-sina").addEventListener("click", async () => {
   } catch (h) { $("#a-sinav").innerHTML = sonucKutusu(h.message); }
   d.disabled = false;
   d.textContent = "Shopify Bağlantısını Dene";
+});
+$("#a-mail-dene").addEventListener("click", async () => {
+  const d = $("#a-mail-dene");
+  d.disabled = true;
+  d.textContent = "Gönderiliyor…";
+  try {
+    await cagir("/api/ayarlar", { ayarlar: ayarFormu() });
+    $("#a-eposta-sifre").value = "";
+    await ayarlariYukle();
+    $("#a-mail-sonuc").innerHTML = sonucKutusu(`Gönderildi. ${(await cagir("/api/mail-dene", {})).adres} kutusuna bak.`, true);
+  } catch (h) { $("#a-mail-sonuc").innerHTML = sonucKutusu(h.message); }
+  d.disabled = false;
+  d.textContent = "Kendime Deneme Maili Gönder";
 });
 $("#a-ornek").addEventListener("change", async (o) => {
   const dosya = o.target.files[0];
@@ -830,7 +896,21 @@ $("#guncelleme-kur").addEventListener("click", async () => {
 
 // ─── açılış ──────────────────────────────────────────────────────
 
+/** Yalnızca faturayı çizer; mail eki olan PDF bu sayfadan üretilir. */
+async function yalnizFatura(no) {
+  document.body.classList.add("yalniz");
+  const [b] = await Promise.all([cagir("/api/belge/" + encodeURIComponent(no)), ayarlariYukle()]);
+  $("#yuzey").innerHTML = kagit(b.icerik, {
+    faturaNo: b.belge_no, tarih: isoTr(belgeGunu(b)), ettn: b.ettn,
+    dipnot: `e-Arşiv izni kapsamında elektronik ortamda iletilmiştir. Resmî fatura: ${b.resmi_adres}`,
+  });
+  // PDF'in başlığı olur; sunucu çizimin tamamlandığını buradan anlar.
+  document.title = b.belge_no;
+}
+
 (async () => {
+  const yalniz = new URLSearchParams(location.search).get("belge");
+  if (yalniz) { yalnizFatura(yalniz); return; }
   masayiCiz();
   try {
     const a = await ayarlariYukle();

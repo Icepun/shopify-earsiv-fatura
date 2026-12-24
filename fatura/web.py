@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, depo, gunluk, shopify_api, ubl
+from . import config, depo, eposta, gunluk, shopify_api, ubl
 from . import guncelleme as guncelleme_modulu
 from .donustur import Fatura, siparisi_faturaya_cevir
 from .guncelleme import guncelleme_kontrol
@@ -211,6 +211,7 @@ def ayarlar() -> dict:
         "surum": config.SURUM,
         "duzenlenebilir": duzenlenebilir,
         "satici": asdict(_satici_ayarlardan()),
+        "mail_hazir": eposta.hazir_mi(),
         "dolu_gizliler": {ad: bool(ham.get(ad)) for ad in config.GIZLI_ALANLAR},
     }
 
@@ -249,6 +250,10 @@ def ayarlari_kaydet(istek: AyarIstegi) -> dict:
         if not re.fullmatch(r"https?://[^\s/]+\.[^\s]+", site, re.I):
             raise HTTPException(400, "Site adresi geçersiz görünüyor.")
         yeni["site_adresi"] = site
+
+    adres = str(yeni.get("eposta_adresi") or "").strip()
+    if adres and not eposta.adres_gecerli(adres):
+        raise HTTPException(400, "E-posta adresi geçersiz görünüyor.")
 
     config.kaydet(yeni)
 
@@ -687,6 +692,54 @@ def tani() -> dict:
 def gecmis() -> dict:
     """Uygulamadan kesilmiş bütün faturalar (iptaller dahil), yeniden eskiye."""
     return {"belgeler": depo.belgeler()}
+
+
+@uygulama.get("/api/belge/{belge_no}")
+def belge(belge_no: str) -> dict:
+    bulunan = depo.belge_getir(belge_no)
+    if not bulunan:
+        raise HTTPException(404, "Fatura bulunamadı.")
+    bulunan.pop("xml", None)
+    return {**bulunan, "resmi_adres": RESMI_FATURA_ADRESI + (bulunan["ettn"] or "")}
+
+
+class MailIstegi(BaseModel):
+    belge_no: str
+    # Daha önce gönderilmiş fatura yalnızca kullanıcı açıkça isterse yinelenir.
+    tekrar: bool = False
+
+
+@uygulama.post("/api/mail-gonder")
+def mail_gonder(istek: MailIstegi, http: Request) -> dict:
+    """Kesilmiş bir faturayı müşterisine gönderir."""
+    belge = depo.belge_getir(istek.belge_no)
+    if not belge or not belge["icerik"]:
+        raise HTTPException(400, "Bu faturanın ayrıntısı kayıtlı değil.")
+    no = belge["siparis_no"]
+    if belge["durum"] != "yuklendi":
+        raise HTTPException(400, f"{no}: yalnızca kesilmiş fatura gönderilebilir.")
+    if belge["mail_zamani"] and not istek.tekrar:
+        return {"gonderildi": False}
+    if not eposta.adres_gecerli(belge["icerik"]["alici"].get("eposta") or ""):
+        raise HTTPException(400, f"{no}: müşterinin e-posta adresi yok.")
+    try:
+        eposta.faturayi_gonder(
+            belge, RESMI_FATURA_ADRESI + (belge["ettn"] or ""),
+            f"http://127.0.0.1:{http.url.port}/?belge={belge['belge_no']}",
+        )
+    except eposta.EpostaHatasi as hata:
+        raise HTTPException(400, f"{no}: {hata}")
+    depo.mail_gitti(belge["belge_no"])
+    kayit.info("mail gonderildi: %s %s", no, belge["belge_no"])
+    return {"gonderildi": True}
+
+
+@uygulama.post("/api/mail-dene")
+def mail_dene() -> dict:
+    try:
+        return {"adres": eposta.deneme_gonder()}
+    except eposta.EpostaHatasi as hata:
+        raise HTTPException(400, str(hata))
 
 
 class TamamlaIstegi(BaseModel):
